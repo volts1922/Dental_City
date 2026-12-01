@@ -904,6 +904,8 @@ async function _sbFetch(path, method='GET', body=null){
   if(!r.ok){
     let msg = text;
     try{ msg = JSON.parse(text).error || text; }catch(e){}
+    // v69.7: expired/revoked session → back to login instead of silent failures
+    if(r.status===401 && _appUnlocked){ try{ sessionStorage.removeItem('dc_sess'); }catch(e){} setTimeout(()=>doLogout(true),0); }
     throw new Error(msg);
   }
   if(!text || text.trim() === '') return true;
@@ -2089,54 +2091,12 @@ var _loginAttempts = 0;
 var _loginLocked   = false;
 var _appUnlocked   = false;
 
-async function doLogin(){
-  const err = document.getElementById('loginError');
-  try{
-    if(_loginLocked){
-      err.textContent = '⏳ Too many attempts. Please wait 30 seconds.';
-      return;
-    }
-    const u = (document.getElementById('loginUser')?.value||'').trim().toLowerCase();
-    const p = (document.getElementById('loginPass')?.value||'');
-
-    if(!u || !p){
-      err.textContent = '❌ Please enter username and password.';
-      return;
-    }
-
-    const loginBtn = document.getElementById('loginBtn');
-    if(loginBtn){ loginBtn.textContent = 'Signing in…'; loginBtn.disabled = true; }
-
-    // v68 SECURITY: the obfuscated Developer credentials that used to live here
-    // were readable by anyone who opened the page source. Developer login now
-    // goes through the normal server-side path below (the login Edge Function
-    // still issues a Developer-role token when DEV_USER/DEV_PASS match).
-
-    // Credential check now happens server-side in the login Edge Function —
-    // the browser never reads the passwords table directly.
-    const efResult = await _efLogin(u, p);
-    const valid    = efResult && efResult.success;
-    const meta     = valid ? { name: efResult.name, role: efResult.role, branch: efResult.branch, forcePasswordChange: efResult.forcePasswordChange } : null;
-
-    if(!valid){
-      if(loginBtn){ loginBtn.textContent = 'Sign In →'; loginBtn.disabled = false; }
-      _logLogin(u, false);
-      _loginAttempts++; sessionStorage.setItem('_la', _loginAttempts);
-      _loginAttempts = parseInt(sessionStorage.getItem('_la')||'0');
-      if(_loginAttempts >= 5){
-        _loginLocked = true;
-        err.textContent = '🔒 Too many failed attempts. Locked for 30 seconds.';
-        (document.getElementById('loginPass')||{}).value = '';
-        setTimeout(()=>{ _loginLocked=false; _loginAttempts=0; err.textContent=''; }, 30000);
-      } else {
-        err.textContent = `❌ Wrong username or password. (${5-_loginAttempts} attempts left)`;
-        (document.getElementById('loginPass')||{}).value = '';
-      }
-      return;
-    }
-
+// v69.7: shared by fresh login and refresh-restore
+async function _enterApp(u, meta, token, fresh){
+  const err = document.getElementById('loginError') || {};
+  const loginBtn = document.getElementById('loginBtn');
     // ── Login success ─────────────────────────────────────────────────────────
-    _appToken      = efResult.token;
+    _appToken      = token;
     _loginAttempts = 0; sessionStorage.removeItem('_la');
     currentUser    = meta.name;
     currentRole    = meta.role;
@@ -2146,7 +2106,7 @@ async function doLogin(){
     try{ await _pullAccountsFromCloud(); }catch(e2){}
     setTimeout(_startGlobalChatListener, 1000);
     err.textContent = '';
-    _logLogin(u, true);
+    if(fresh) _logLogin(u, true);
 
     // Auto-set branch name based on account
     if(meta.branch){
@@ -2193,16 +2153,67 @@ async function doLogin(){
     try{ initBranchName(); }catch(e2){}
     try{ checkBackupReminder(); }catch(e2){}
     try{ _initOfflineBanner(); }catch(e2){}
-    try{ toast(`👋 Welcome, ${currentUser}!`); }catch(e2){}
+    try{ toast(fresh ? `👋 Welcome, ${currentUser}!` : `👋 Welcome back, ${currentUser}!`); }catch(e2){}
     try{ setTimeout(requestFS, 800); }catch(e2){}
     try{ _startNotifChecks(); }catch(e2){}
     try{ _resetIdleTimer(); }catch(e2){}
     try{ navigator.serviceWorker.getRegistration().then(r=>{ if(r&&r.waiting) _showUpdateBanner(); else if(r) r.update().then(()=>{ if(r.waiting) _showUpdateBanner(); }); }); }catch(e2){}
 
     // Force password change for new accounts
-    if(meta.forcePasswordChange){
+    if(fresh && meta.forcePasswordChange){
       setTimeout(()=>{ _showForcePasswordChange(u); }, 800);
     }
+}
+
+async function doLogin(){
+  const err = document.getElementById('loginError');
+  try{
+    if(_loginLocked){
+      err.textContent = '⏳ Too many attempts. Please wait 30 seconds.';
+      return;
+    }
+    const u = (document.getElementById('loginUser')?.value||'').trim().toLowerCase();
+    const p = (document.getElementById('loginPass')?.value||'');
+
+    if(!u || !p){
+      err.textContent = '❌ Please enter username and password.';
+      return;
+    }
+
+    const loginBtn = document.getElementById('loginBtn');
+    if(loginBtn){ loginBtn.textContent = 'Signing in…'; loginBtn.disabled = true; }
+
+    // v68 SECURITY: the obfuscated Developer credentials that used to live here
+    // were readable by anyone who opened the page source. Developer login now
+    // goes through the normal server-side path below (the login Edge Function
+    // still issues a Developer-role token when DEV_USER/DEV_PASS match).
+
+    // Credential check now happens server-side in the login Edge Function —
+    // the browser never reads the passwords table directly.
+    const efResult = await _efLogin(u, p);
+    const valid    = efResult && efResult.success;
+    const meta     = valid ? { name: efResult.name, role: efResult.role, branch: efResult.branch, forcePasswordChange: efResult.forcePasswordChange } : null;
+
+    if(!valid){
+      if(loginBtn){ loginBtn.textContent = 'Sign In →'; loginBtn.disabled = false; }
+      _logLogin(u, false);
+      _loginAttempts++; sessionStorage.setItem('_la', _loginAttempts);
+      _loginAttempts = parseInt(sessionStorage.getItem('_la')||'0');
+      if(_loginAttempts >= 5){
+        _loginLocked = true;
+        err.textContent = '🔒 Too many failed attempts. Locked for 30 seconds.';
+        (document.getElementById('loginPass')||{}).value = '';
+        setTimeout(()=>{ _loginLocked=false; _loginAttempts=0; err.textContent=''; }, 30000);
+      } else {
+        err.textContent = `❌ Wrong username or password. (${5-_loginAttempts} attempts left)`;
+        (document.getElementById('loginPass')||{}).value = '';
+      }
+      return;
+    }
+
+    // ── Login success ── v69.7: remember session for this tab so a refresh doesn't log out
+    try{ sessionStorage.setItem('dc_sess', JSON.stringify({u, meta, token: efResult.token, ts: Date.now()})); }catch(e2){}
+    await _enterApp(u, meta, efResult.token, true);
 
   }catch(e){
     const loginBtn = document.getElementById('loginBtn');
@@ -2215,7 +2226,7 @@ async function doLogin(){
 function _showForcePasswordChange(username){
   openModal('🔑 Set Your Password',`
     <div style="background:#FEF3C7;border:1.5px solid var(--yellow);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:var(--yellow)">
-      ⚠️ You must set a new password before continuing.
+      ⚠️ Please set your own password. Tap <b>Later</b> to skip for now — you'll be asked again next login.
     </div>
     <div class="form-group">
       <label class="form-label">New Password * (min. 8 characters)</label>
@@ -2238,10 +2249,8 @@ function _showForcePasswordChange(username){
       toast('✅ Password set! You are now logged in.');
     }, '🔑 Set Password'
   );
-  // v69.6: X / outside tap / Esc → offer logout (can't skip setting a password)
-  _lockModal(async ()=>{
-    if(await _confirm('You need to set a new password to continue.<br><br>Log out instead?',{icon:'🔑',ok:'Log out',cancel:'Stay'})) { closeModal(); doLogout(true); }
-  }, '🚪 Log out');
+  // v69.7: staff may skip for now (X / Cancel just close); it asks again on next login
+  const _cc = document.getElementById('modalCancel'); if(_cc) _cc.textContent = 'Later';
 }
 
 function showPwStrength(inputId, previewId){
@@ -2262,6 +2271,7 @@ async function doLogout(silent=false){
   _appUnlocked  = false;
   _loggedInUser = null;
   _appToken     = null;
+  try{ sessionStorage.removeItem('dc_sess'); }catch(e){} // v69.7
   document.getElementById('loginScreen').style.display = 'flex';
   document.getElementById('userBadge').style.display = 'none';
   document.querySelector('.sidebar').style.display = 'none';
@@ -9669,6 +9679,14 @@ window.addEventListener('load', ()=>{
       document.body.appendChild(banner);
     }, 3000);
   }
+});
+// v69.7: refresh keeps you logged in (same tab only; closing the tab/app still logs out; 12h token limit)
+window.addEventListener('load', ()=>{
+  try{
+    const sv = JSON.parse(sessionStorage.getItem('dc_sess')||'null');
+    if(!sv || !sv.token || !sv.meta || Date.now()-sv.ts > 11.5*3600*1000){ sessionStorage.removeItem('dc_sess'); return; }
+    setTimeout(()=>{ _enterApp(sv.u, sv.meta, sv.token, false).catch(()=>{ try{ sessionStorage.removeItem('dc_sess'); }catch(e){} }); }, 200);
+  }catch(e){}
 });
 buildNav();
 // Don't navigate on load — wait for login first

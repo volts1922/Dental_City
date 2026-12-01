@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v69.6'; // v69.6: dialog X/Cancel fixes, mobile dialog sizing
+const CACHE_VER = 'dental-city-clinic-v69.7'; // v69.7: refresh keeps login, Set Password skippable
 const urlsToCache = [
   './',
   './index.html',
