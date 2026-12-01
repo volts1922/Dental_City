@@ -298,6 +298,17 @@ tbody td{padding:11px 15px;color:var(--text-2);white-space:nowrap;font-size:13px
 }
 .modal-close:hover{background:rgba(255,255,255,0.18);color:#fff;}
 .modal-close:active{transform:scale(0.93);}
+/* v69.6: dialogs fit the real visible screen on phones/tablets; X always reachable */
+.modal{max-height:90dvh;}
+.modal-header{position:sticky;top:0;z-index:2;flex:none;}
+.modal-footer{flex:none;}
+@media(max-width:768px){
+  .overlay{padding:10px;padding-top:max(10px,env(safe-area-inset-top));padding-bottom:max(10px,env(safe-area-inset-bottom));}
+  .modal{max-height:calc(100dvh - 20px);}
+  .modal-close{width:40px;height:40px;font-size:18px;background:rgba(255,255,255,0.18);}
+  .modal-footer{flex-wrap:wrap;}
+  .modal-footer .btn{flex:1;min-height:44px;}
+}
 .modal-body{
   padding:20px;overflow-y:auto;flex:1;
   background:var(--card);font-family:var(--font-sans);font-size:13.5px;
@@ -413,7 +424,7 @@ select.form-control{
 @media(max-width:540px){
   .cards{grid-template-columns:1fr 1fr;}
   .main{padding:14px;}
-  .modal{max-height:95vh;}
+  .modal{max-height:95vh;max-height:calc(100dvh - 20px);}
   .card-val{font-size:24px;}
   .topbar-clock{display:none;}
 }
@@ -560,10 +571,10 @@ select.form-control{
   <div class="modal" id="modal">
     <div class="modal-header">
       <div class="modal-title" id="modalTitle"></div>
-      <button class="modal-close" onclick="closeModal()">×</button>
+      <button type="button" class="modal-close" aria-label="Close" onclick="_modalXClick()">✕</button>
     </div>
     <div class="modal-body" id="modalBody"></div>
-    <div class="modal-footer"><button class="btn btn-primary" id="modalSave" onclick="this.disabled=true;saveModal();setTimeout(()=>{if(this)this.disabled=false;},1500)">💾 Save</button></div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline" id="modalCancel" onclick="_modalXClick()">Cancel</button><button class="btn btn-primary" id="modalSave" onclick="this.disabled=true;saveModal();setTimeout(()=>{if(this)this.disabled=false;},1500)">💾 Save</button></div>
   </div>
 </div>
 
@@ -941,7 +952,7 @@ const _SB_COLS = {
   appointments: ['id','patient_id','patient_name','date','time','dentist','type','status','branch','notes','updated_at'],
   treatments:   ['id','patient_id','patient_name','date','procedure_name','tooth','dentist','cost','notes','branch','updated_at'],
   billing:      ['id','patient_id','patient_name','date','services','amount','paid','payment_method','status','branch','notes','payments','discount_type','discount_pct','discounted_amount','hmo_provider','hmo_card','philhealth_eligible','philhealth_covers','philhealth_patient','updated_at'],
-  inventory:    ['id','name','category','quantity','unit','reorder','unit_cost','supplier','expiry','updated_at'],
+  inventory:    ['id','name','category','quantity','unit','reorder','unit_cost','supplier','expiry','branch','updated_at'], // v69.5: inventory is branch-scoped (db-proxy v11)
   accounts:     ['id','name','role','branch','lastlogin','createdat','forcepasswordchange'],
   philhealth_claims: ['id','billing_id','patient_id','patient_name','member_id','claim_amount','total_amount','patient_share','status','created_date','branch','updated_at']
 };
@@ -1707,6 +1718,7 @@ function showBranchSetupModal(){
   );
   if(!getBranchName()){
     document.querySelector('.modal-close').style.display = 'none';
+    _lockModal(()=>toast('Please set a branch name first')); // v69.6
   }
 }
 
@@ -1794,15 +1806,17 @@ function _alert(msg, icon='ℹ️'){
     const el = document.createElement('div');
     el.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px';
     el.innerHTML=`
-      <div style="background:#fff;border-radius:16px;padding:28px 28px 20px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.18);text-align:center">
+      <div style="background:#fff;border-radius:16px;padding:28px 28px 20px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.18);text-align:center;position:relative">
+        <button type="button" class="_dlgX" aria-label="Close" style="position:absolute;top:8px;right:8px;width:36px;height:36px;border:none;border-radius:50%;background:#F1F5F9;color:#475569;font-size:16px;cursor:pointer">✕</button>
         <div style="font-size:32px;margin-bottom:10px">${icon}</div>
         <div style="font-size:14px;color:#1E293B;line-height:1.6;margin-bottom:20px">${msg}</div>
-        <button onclick="this.closest('div[style*=inset]').remove();arguments[0].resolve();" 
+        <button type="button" 
           style="background:#0F2744;color:#fff;border:none;border-radius:8px;padding:10px 32px;font-size:14px;font-weight:700;cursor:pointer;width:100%">
           OK
         </button>
       </div>`;
-    el.querySelector('button').addEventListener('click',()=>{ el.remove(); resolve(); });
+    el.dataset.dlg='1';
+    el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{ el.remove(); resolve(); }));
     document.body.appendChild(el);
   });
 }
@@ -1817,7 +1831,8 @@ function _confirm(msg, opts={}){
     const el = document.createElement('div');
     el.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px';
     el.innerHTML=`
-      <div style="background:#fff;border-radius:16px;padding:28px 28px 20px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.18);text-align:center">
+      <div style="background:#fff;border-radius:16px;padding:28px 28px 20px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.18);text-align:center;position:relative">
+        <button type="button" class="_dlgX" aria-label="Close" style="position:absolute;top:8px;right:8px;width:36px;height:36px;border:none;border-radius:50%;background:#F1F5F9;color:#475569;font-size:16px;cursor:pointer">✕</button>
         <div style="font-size:32px;margin-bottom:10px">${icon}</div>
         <div style="font-size:14px;color:#1E293B;line-height:1.6;margin-bottom:20px">${msg}</div>
         <div style="display:flex;gap:10px">
@@ -1825,6 +1840,8 @@ function _confirm(msg, opts={}){
           <button id="_cnfOk"  style="flex:1;background:${okColor};color:#fff;border:none;border-radius:8px;padding:10px;font-size:14px;font-weight:700;cursor:pointer">${okText}</button>
         </div>
       </div>`;
+    el.dataset.dlg='1';
+    el.querySelector('._dlgX').addEventListener('click',()=>{ el.remove(); resolve(false); });
     el.querySelector('#_cnfOk').addEventListener('click',()=>{ el.remove(); resolve(true); });
     el.querySelector('#_cnfNo').addEventListener('click',()=>{ el.remove(); resolve(false); });
     document.body.appendChild(el);
@@ -2031,9 +2048,10 @@ function _showSBConfigPrompt(){
       toast('✅ Database connected! Please log in again.');
     }, '✅ Connect & Continue'
   );
-  // Prevent closing without setting config
+  // Prevent closing without setting config (v69.6: backdrop/Esc locked too)
   const closeBtn = document.querySelector('.modal-close');
   if(closeBtn) closeBtn.style.display = 'none';
+  _lockModal(()=>toast('Please connect the database first'));
 }
 function _logLogin(username, success){
   let log = [];
@@ -2220,8 +2238,10 @@ function _showForcePasswordChange(username){
       toast('✅ Password set! You are now logged in.');
     }, '🔑 Set Password'
   );
-  // Prevent closing without setting password
-  document.querySelector('.modal-close').style.display = 'none';
+  // v69.6: X / outside tap / Esc → offer logout (can't skip setting a password)
+  _lockModal(async ()=>{
+    if(await _confirm('You need to set a new password to continue.<br><br>Log out instead?',{icon:'🔑',ok:'Log out',cancel:'Stay'})) { closeModal(); doLogout(true); }
+  }, '🚪 Log out');
 }
 
 function showPwStrength(inputId, previewId){
@@ -3294,25 +3314,49 @@ async function _confirmClearQueue(){
 }
 
 let _modalSaveFn = null;
+let _modalGen = 0; // v69.6: bumps on every openModal
 function openModal(title, bodyHTML, saveFn, saveLabel='💾 Save'){
+  _modalGen++;
   (document.getElementById('modalTitle')||{}).textContent = title;
   (document.getElementById('modalBody')||{}).innerHTML = bodyHTML;
   (document.getElementById('modalSave')||{}).textContent = saveLabel;
   _modalSaveFn = saveFn;
-  // Always reset close button visibility on open
+  _modalLockFn = null; // v69.6: unlocked by default
+  // v69.6: always reset X, Save and Cancel on open (a view-only popup used to leave Save hidden for the next form)
   const closeBtn = document.querySelector('.modal-close');
   if(closeBtn) closeBtn.style.display = '';
+  const sv = document.getElementById('modalSave');
+  if(sv){ sv.style.display = saveFn ? '' : 'none'; sv.disabled = false; }
+  const cc = document.getElementById('modalCancel');
+  if(cc){ cc.style.display = ''; cc.textContent = saveFn ? 'Cancel' : 'Close'; }
   document.getElementById('overlay').classList.add('show');
 }
-function closeModal(){ document.getElementById('overlay').classList.remove('show'); _modalSaveFn=null; }
-function saveModal(){
-  if(!_modalSaveFn){ closeModal(); return; } // no save fn = close-only modal
-  const fn = _modalSaveFn;
-  _modalSaveFn = null; // clear immediately to prevent double-save on rapid clicks
-  const r = fn();
-  if(r && typeof r.catch === 'function') r.catch(e=>toast('❌ Error: '+e.message));
+// v69.6: a "locked" popup (first-login password, setup) — X/Esc/backdrop run onX instead of just closing
+let _modalLockFn = null;
+function _lockModal(onX, cancelLabel){
+  _modalLockFn = onX || (()=>{});
+  const cc = document.getElementById('modalCancel');
+  // v69.6: cancelLabel given → keep a visible exit button (runs onX); otherwise hide Cancel
+  if(cc){ if(cancelLabel){ cc.style.display=''; cc.textContent=cancelLabel; } else cc.style.display='none'; }
 }
-document.getElementById('overlay').addEventListener('click', e=>{ if(e.target===document.getElementById('overlay')) closeModal(); });
+function _modalXClick(){ if(_modalLockFn){ _modalLockFn(); return; } closeModal(); }
+function closeModal(){ document.getElementById('overlay').classList.remove('show'); _modalSaveFn=null; _modalLockFn=null; }
+async function saveModal(){
+  if(!_modalSaveFn){ closeModal(); return; } // no save fn = close-only modal
+  const fn = _modalSaveFn, gen = _modalGen;
+  _modalSaveFn = null; // clear immediately to prevent double-save on rapid clicks
+  try{ await fn(); }catch(e){ toast('❌ Error: '+e.message); }
+  // v69.6: validation failed (popup still open, no new popup) → re-arm Save so the 2nd click doesn't just close it
+  if(_modalSaveFn===null && gen===_modalGen && document.getElementById('overlay').classList.contains('show')) _modalSaveFn = fn;
+}
+document.getElementById('overlay').addEventListener('click', e=>{ if(e.target===document.getElementById('overlay')) _modalXClick(); });
+document.addEventListener('keydown', e=>{
+  if(e.key!=='Escape') return;
+  const dl=[...document.querySelectorAll('[data-dlg]')].pop();
+  if(dl){ e.preventDefault(); const x=dl.querySelector('._dlgX'); if(x) x.click(); return; }
+  const ov=document.getElementById('overlay');
+  if(ov && ov.classList.contains('show')){ e.preventDefault(); _modalXClick(); }
+});
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function fmt(n){ return '₱' + parseFloat(n||0).toLocaleString('en-PH',{minimumFractionDigits:2}); }

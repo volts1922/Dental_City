@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v69.4'; // v69.4: branch picker for Owner/Admin + intake duplicate check
+const CACHE_VER = 'dental-city-clinic-v69.6'; // v69.6: dialog X/Cancel fixes, mobile dialog sizing
 const urlsToCache = [
   './',
   './index.html',
