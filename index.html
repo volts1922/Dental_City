@@ -94,6 +94,9 @@ body{font-family:var(--font-sans);background:var(--bg);color:var(--text);min-hei
   border-radius:2px;
 }
 .nav{flex:1;padding:12px 10px;overflow-y:auto;}
+/* v69.8: short screens — menu keeps its full height, whole side panel scrolls instead */
+.sidebar{height:100dvh;overflow-y:auto;overscroll-behavior:contain;}
+.nav{flex:1 0 auto;overflow:visible;}
 .nav-item{
   display:flex;align-items:center;gap:10px;
   padding:9px 12px;border-radius:var(--radius-sm);cursor:pointer;

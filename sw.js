@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v69.7'; // v69.7: refresh keeps login, Set Password skippable
+const CACHE_VER = 'dental-city-clinic-v69.8'; // v69.8: side menu no longer squashed on short screens
 const urlsToCache = [
   './',
   './index.html',
