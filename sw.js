@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v73.0'; // v73.0: wipe patient data on logout, random QR card links
+const CACHE_VER = 'dental-city-clinic-v74.0'; // v74.0: works with typed database columns (numbers/dates)
 const urlsToCache = [
   './',
   './index.html',
