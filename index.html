@@ -432,6 +432,13 @@ select.form-control{
   .topbar-clock{display:none;}
 }
 
+/* v75: narrow screens — compact top bar, patient list shows only the key columns */
+@media (max-width:700px){
+  .topbar .tb-txt,#userRoleBadge,#userNameLabel,#branchEditBtn,.topbar-clock{display:none!important;}
+  #branchNameBadge{padding:3px 8px!important;font-size:11px!important;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .col-opt{display:none!important;}
+}
+
 /* v69.1: phones — any wide table can be swiped left/right instead of being cut off */
 @media (max-width:768px){
   #main table,.modal-body table,#modalBody table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;}
@@ -451,14 +458,14 @@ select.form-control{
   </div>
   <div class="nav" id="nav"></div>
   <div class="sidebar-footer">
-    <div style="margin-bottom:8px;font-size:11px;color:rgba(255,255,255,0.5)">Data Backup</div>
+    <div class="staff-hide" style="margin-bottom:8px;font-size:11px;color:rgba(255,255,255,0.5)">Data Backup</div>
     <button onclick="exportBackup()" style="width:100%;padding:7px;background:var(--teal);color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">💾 Export Backup</button>
     <label style="width:100%;padding:7px;background:#2A7FBF;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;display:block;text-align:center;box-sizing:border-box;margin-bottom:6px;">
       📂 Import Backup
       <input type="file" accept=".csv" onchange="importBackup(event)" style="display:none">
     </label>
     <button onclick="(isAdmin()||isOwner())&&changePassword()" id="changePwBtnSidebar" class="changePwBtn" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">🔑 Change Password</button>
-    <button onclick="changeUsername()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">✏️ Change Username</button>
+    <button class="staff-hide" onclick="changeUsername()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">✏️ Change Username</button>
     <div style="border-top:1px solid rgba(255,255,255,0.1);margin:10px 0 8px"></div>
     <button onclick="doLogout()" style="width:100%;padding:10px;background:rgba(220,38,38,0.15);
       color:#FCA5A5;border:1px solid rgba(220,38,38,0.3);border-radius:8px;
@@ -538,7 +545,7 @@ select.form-control{
     <button id="branchEditBtn" onclick="changeBranchName()" style="background:none;border:none;cursor:pointer;font-size:12px;color:var(--muted)" title="Change branch name">✏</button>
   </div>
   <div id="userBadge" style="display:none;align-items:center;gap:8px;margin-right:8px">
-    <button onclick="smartRefresh()" title="Sync and refresh" style="background:#ECFDF5;border:1.5px solid #059669;border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer;color:#059669;font-weight:700">☁️ Sync & Refresh</button>
+    <button onclick="smartRefresh()" title="Sync and refresh" style="background:#ECFDF5;border:1.5px solid #059669;border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer;color:#059669;font-weight:700">☁️<span class="tb-txt"> Sync &amp; Refresh</span></button>
 
     <!-- 🔔 Notification Bell -->
     <div style="position:relative">
@@ -561,7 +568,7 @@ select.form-control{
 
     <span id="userRoleBadge" style="padding:3px 10px;border-radius:20px;font-size:11px;font-weight:700;"></span>
     <span id="userNameLabel" style="font-size:13px;font-weight:600;color:var(--text)"></span>
-    <button onclick="doLogout()" style="background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--text)">⏻ Logout</button>
+    <button onclick="doLogout()" style="background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:4px 10px;font-size:12px;cursor:pointer;color:var(--text)">⏻<span class="tb-txt"> Logout</span></button>
   </div>
   <div class="topbar-clock" id="clock"></div>
 </header>
@@ -2547,6 +2554,7 @@ function applyRoleRestrictions(){
       el.style.display = '';
     });
     document.querySelectorAll('.changePwBtn').forEach(btn=>{ btn.style.display = ''; });
+    document.querySelectorAll('.staff-hide').forEach(el=>{ el.style.display = ''; });
     return;
   }
   // Staff only — hide ONLY delete (🗑) buttons
@@ -2562,6 +2570,8 @@ function applyRoleRestrictions(){
   });
   // Hide Change Password (admin only)
   document.querySelectorAll('.changePwBtn').forEach(btn=>{ btn.style.display = 'none'; });
+  // v75: front-desk staff don't need backup export/import or username changes
+  document.querySelectorAll('.staff-hide,.sidebar-footer [onclick*="exportBackup"],.sidebar-footer label:has(input[onchange*="importBackup"])').forEach(el=>{ el.style.display = 'none'; });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -3795,7 +3805,10 @@ function showDashboard(){
     <!-- Today's Appointments -->
     <div class="section-header">
       <div class="section-title">Today's Appointments</div>
-      <button class="btn btn-primary btn-sm" onclick="navigate('Appointments','showAppointments')">View All →</button>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-teal btn-sm" onclick="navigate('Queue','showQueue');setTimeout(_addToQueueManual,250)">🚶 Walk-in</button>
+        <button class="btn btn-primary btn-sm" onclick="navigate('Appointments','showAppointments')">View All →</button>
+      </div>
     </div>
     <div class="table-wrap"><div class="table-scroll">
       <table><thead><tr>
@@ -3865,7 +3878,7 @@ function showPatients(q=''){
     </div>
     <div class="table-wrap"><div class="table-scroll">
       <table><thead><tr>
-        <th>ID</th><th>Name / Branch</th><th>Age</th><th>Gender</th><th>Contact</th><th>Last Visit</th><th>Actions</th>
+        <th>Name / Branch</th><th>Phone</th><th>Last Visit</th><th class="col-opt">Age</th><th class="col-opt">Gender</th><th class="col-opt">ID</th><th>Actions</th>
       </tr></thead><tbody id="patientsTableBody"></tbody></table>
     </div></div>`;
 
@@ -3886,16 +3899,16 @@ function filterPatientsTable(q=''){
   const ql   = (q||'').toLowerCase();
 
   const rows = Object.entries(pts)
-    .filter(([id,p])=>!ql || ((p.name||'')+id+(p.contact||'')).toLowerCase().includes(ql))
+    .filter(([id,p])=>!ql || ((p.name||'')+id+(p.contact||'')).toLowerCase().includes(ql) || (ql.replace(/\D/g,'').length>=4 && (p.contact||'').replace(/\D/g,'').includes(ql.replace(/\D/g,'')))) // v75: phone search ignores spaces/dashes
     .map(([id,p])=>{
       const visits = Object.values(apts).filter(a=>a.patient_id===id&&a.status==='Completed').map(a=>a.date);
       const last   = visits.length ? cleanDate(visits.sort().pop()) : '—';
       const branch = _getBranch(p, null);
       return `<tr>
-        <td>${id}</td>
         <td style="cursor:pointer" onclick="showPatientHistory('${id}')"><b style="color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)';this.style.color='#0284C7'" onmouseout="this.style.transform='scale(1)';this.style.color='var(--blue)'">${_esc(p.name||'')}</b>${branchBadge(branch)}</td>
-        <td>${_esc(p.age||'—')}</td>
-        <td>${_esc(p.gender||'—')}</td><td>${_esc(p.contact||'—')}</td><td>${last}</td>
+        <td>${_esc(p.contact||'—')}</td><td>${last}</td>
+        <td class="col-opt">${_esc(p.age||'—')}</td><td class="col-opt">${_esc(p.gender||'—')}</td>
+        <td class="col-opt" style="font-size:11px;color:var(--muted)">${id}</td>
         <td>
           <button class="btn btn-secondary btn-sm" onclick="editPatient('${id}')">✏ Edit</button>
           <button class="btn btn-danger btn-sm" onclick="deletePatient('${id}')">🗑 Delete</button>
@@ -3913,7 +3926,7 @@ function patientForm(d={}){
     ${formRow('Full Name *','name',d.name)}
     ${_branchPickerRow(d.branch)}
     ${formRow('Age','age',d.age,'number')}
-    ${formRow('Contact No.','contact',d.contact)}
+    ${formRow('Phone No. *','contact',d.contact)}
     ${formRow('Email','email',d.email,'email')}
     ${formRow('Address','address',d.address)}
     ${formRow('Medical History','medical_history',d.medical_history)}
@@ -4627,6 +4640,7 @@ function addPatient(){
   openModal('Add New Patient', patientForm(), async ()=>{
     if(!fval('name')){ toast('Name is required'); return; }
     if(fval('name').length > 120){ toast('Name is too long (max 120 characters)'); return; }
+    if(fval('contact').replace(/\D/g,'').length < 7){ toast('📞 Phone number is required (at least 7 digits)'); return; } // v75
     if(fval('age') && (isNaN(parseInt(fval('age'))) || parseInt(fval('age'))<0 || parseInt(fval('age'))>130)){ toast('Please enter a valid age'); return; }
     const pts = load(KEYS.patients);
     // v68: duplicate guard — same name (case-insensitive) or same name+contact
@@ -10448,7 +10462,7 @@ function _renderQueue(){
       <div class="btn-row">
         <button class="btn btn-sm" style="background:var(--bg);border:1.5px solid var(--border);color:var(--navy)"
           onclick="_renderQueue()">🔄 Refresh</button>
-        <button class="btn btn-primary btn-sm" onclick="_addToQueueManual()">＋ Walk-in</button>
+        <button class="btn btn-primary btn-sm" onclick="_addToQueueManual()">🚶 Walk-in</button>
         <button class="btn btn-sm" style="background:#FEE2E2;color:#DC2626"
           onclick="_confirmClearQueue()">🗑 Clear</button>
       </div>
@@ -10513,8 +10527,10 @@ function _addToQueueManual(){
       '</div>' +
     '</div>' +
     '<div class="form-group">' +
-      '<label class="form-label">Or Walk-in name (no record)</label>' +
-      '<input class="form-control" id="wq_walkin_name" placeholder="Walk-in patient name">' +
+      '<label class="form-label">New patient? Name</label>' +
+      '<input class="form-control" id="wq_walkin_name" placeholder="Full name (if not in the list above)">' +
+      '<input class="form-control" id="wq_walkin_phone" placeholder="Phone number *" inputmode="tel" style="margin-top:6px">' +
+      '<div style="font-size:11px;color:var(--muted);margin-top:4px">A patient record and today\'s appointment are created automatically.</div>' +
     '</div>' +
     '<div class="form-group">' +
       '<label class="form-label">Service / Type *</label>' +
@@ -10530,20 +10546,47 @@ function _addToQueueManual(){
       '<label class="form-label">Notes (optional)</label>' +
       '<input class="form-control" id="wq_notes" placeholder="e.g. Toothache, follow-up">' +
     '</div>',
-    ()=>{
+    async ()=>{
       const selId   = window._wqSelectedPtId || '';
       const walkin  = document.getElementById('wq_walkin_name')?.value.trim();
+      const wphone  = document.getElementById('wq_walkin_phone')?.value.trim() || '';
       const type    = document.getElementById('wq_type')?.value.trim();
       const dentist = document.getElementById('wq_dentist')?.value.trim();
       const notes   = document.getElementById('wq_notes')?.value.trim();
       if(!selId && !walkin){ toast('⚠ Select a patient or enter a walk-in name'); return; }
       if(!type){ toast('⚠ Please enter the service / type'); return; }
       const pts2 = load(KEYS.patients)||{};
-      const name = selId ? (pts2[selId]?.name||'Unknown') : walkin;
+      // v75: a walk-in always gets a patient record + today's appointment, so the visit counts
+      let pid = selId;
+      if(!pid){
+        const dg = wphone.replace(/\D/g,'');
+        if(dg.length < 7){ toast('⚠ Enter the new patient\'s phone number'); return; }
+        const ex = Object.entries(pts2).find(([,p])=>(p.contact||'').replace(/\D/g,'').slice(-10)===dg.slice(-10) && (p.name||'').trim().toLowerCase()===walkin.toLowerCase());
+        if(ex){ pid = ex[0]; }
+        else {
+          pid = nextId(pts2,'P');
+          pts2[pid] = { name:walkin, contact:wphone, age:'', gender:'', email:'', address:'', medical_history:'', allergies:'',
+            branch: _saveBranch() || _queueBranch() || 'Main Branch', updated_at: new Date().toISOString() };
+          DB.set(KEYS.patients, pts2);
+          await _sbUpsertOneVerified('patients', pid, pts2[pid]);   // patient first, so the appointment can link to it
+          _auditLog('CREATE', 'patients', pid, `Walk-in patient: ${walkin}`);
+        }
+      }
+      const name = pts2[pid]?.name || walkin || 'Unknown';
+      const apts2 = load(KEYS.appointments)||{}; const td = today();
+      let aid = Object.keys(apts2).find(k=>apts2[k].patient_id===pid && cleanDate(apts2[k].date)===td && !['Cancelled','No-show','Completed'].includes(apts2[k].status));
+      if(!aid){
+        aid = nextId(apts2,'A');
+        const nw = new Date();
+        apts2[aid] = { patient_id:pid, patient_name:name, date:td, time:String(nw.getHours()).padStart(2,'0')+':'+String(nw.getMinutes()).padStart(2,'0'),
+          dentist:dentist||'', type, status:'Scheduled', notes:notes||'Walk-in', branch: _saveBranch() || pts2[pid]?.branch || 'Main Branch' };
+        save(KEYS.appointments, apts2, aid);
+      }
       const queue   = _loadQueue();
+      if(queue.some(q=>q.aptId===aid && q.status!=='Done' && q.status!=='No-show')){ toast('Already in queue!'); return; }
       const qNum    = queue.filter(q=>q.status==='Waiting').length + 1;
       queue.push({
-        aptId:null, patientId:selId||null, patientName:name,
+        aptId:aid, patientId:pid, patientName:name,
         time: new Date().toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'}),
         type, dentist:dentist||'—', notes,
         status:'Waiting', qNum, arrivedAt:Date.now()
@@ -10656,6 +10699,12 @@ function _setQueueStatus(idx, newStatus){
   queue[idx].status = newStatus;
   if(newStatus==='Done'||newStatus==='No-show') queue[idx].finishedAt = Date.now();
   _saveQueue(queue);
+  // v75: finishing in the queue completes the linked appointment (counts as a visit, offers treatment)
+  const _qa = queue[idx].aptId;
+  if(_qa && (newStatus==='Done'||newStatus==='No-show')){
+    const _ap = load(KEYS.appointments)[_qa];
+    if(_ap && _ap.status!=='Completed' && _ap.status!=='Cancelled') setTimeout(()=>quickAptStatus(_qa, newStatus==='Done'?'Completed':'No-show'), 300);
+  }
   _renderQueue();
   const name = queue[idx].patientName;
   const msgs = {'In Chair':`🦷 ${name} called in!`,'Done':`✅ ${name} done!`,'No-show':`❌ ${name} marked no-show`};

@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v74.0'; // v74.0: works with typed database columns (numbers/dates)
+const CACHE_VER = 'dental-city-clinic-v75.0'; // v75.0: easier to use (walk-in button, staff menu, patient list, phone required)
 const urlsToCache = [
   './',
   './index.html',
