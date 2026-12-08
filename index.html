@@ -8312,7 +8312,7 @@ function showPatientHistory(pid){
     <!-- Summary Cards -->
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px">
       <div style="background:#fff;border-radius:10px;padding:12px;border-top:3px solid var(--blue);text-align:center">
-        <div style="font-size:22px;font-weight:700;color:var(--blue)">${patApts.length}</div>
+        <div style="font-size:22px;font-weight:700;color:var(--blue)">${patApts.filter(([,a])=>a.status==='Completed').length}</div>
         <div style="font-size:11px;color:var(--muted)">Total Visits</div>
       </div>
       <div style="background:#fff;border-radius:10px;padding:12px;border-top:3px solid var(--teal);text-align:center">
@@ -8645,7 +8645,7 @@ function printPatientHistory(pid){
 
   <!-- Summary Cards -->
   <div class="summary">
-    <div class="card"><b>${patApts.length}</b><span>Total Visits</span></div>
+    <div class="card"><b>${patApts.filter(([,a])=>a.status==='Completed').length}</b><span>Total Visits</span></div>
     <div class="card"><b>${patTxs.length}</b><span>Treatments</span></div>
     <div class="card"><b>${fmt(totalBilled)}</b><span>Total Billed</span></div>
     <div class="card paid"><b>${fmt(totalPaid)}</b><span>Total Paid</span></div>

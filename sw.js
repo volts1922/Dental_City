@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v69.8'; // v69.8: side menu no longer squashed on short screens
+const CACHE_VER = 'dental-city-clinic-v69.9'; // v69.9: Total Visits counts Completed appointments only
 const urlsToCache = [
   './',
   './index.html',
