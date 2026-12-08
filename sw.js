@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v70.0'; // v70.0: interactive trend charts (Reports + Patient History)
+const CACHE_VER = 'dental-city-clinic-v71.0'; // v71.0: link returning patients from another branch
 const urlsToCache = [
   './',
   './index.html',

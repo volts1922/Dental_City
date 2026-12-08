@@ -994,7 +994,7 @@ async function _sbPull(table){
 
     // Filter by branch for all relevant tables (non-owner accounts)
     const _branchTables = ['patients','appointments','treatments','billing'];
-    if(branch && currentRole!=='Owner' && currentRole!=='Admin' && currentRole!=='Developer' && _branchTables.includes(table)){
+    if(branch && currentRole!=='Owner' && currentRole!=='Admin' && currentRole!=='Developer' && _branchTables.includes(table) && table!=='patients'){
       path += '&branch=eq.'+encodeURIComponent(branch);
     }
 
@@ -2494,7 +2494,9 @@ function _filterPatientsByBranch(patients){
     Object.entries(patients).filter(([,p])=>{
       // STRICT: show patients belonging to this branch OR untagged (owner/admin records)
       const pb = (p.branch||'').trim();
-      return pb === myB || pb === '';
+      // v71: patients from another branch that were linked to this one (shared_branches)
+      const sh = Array.isArray(p.shared_branches) ? p.shared_branches : [];
+      return pb === myB || pb === '' || sh.includes(myB);
     })
   );
 }
@@ -4286,7 +4288,7 @@ function _scheduleApptFor(patientId, procedureType, prefDate, prefTime){
     // Fix (audit): same as addApt() — inherit the patient's own branch first.
     const aptData = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:fval('status'),notes:fval('notes'),
-      branch: (pts[patientId] && pts[patientId].branch) || _saveBranch() || 'Main Branch'};
+      branch: _saveBranch() || (pts[patientId] && pts[patientId].branch) || 'Main Branch'};
     apts[aid] = aptData;
     save(KEYS.appointments, apts, aid);
     closeModal();
@@ -4594,6 +4596,10 @@ function addPatient(){
     const nm = fval('name').trim().toLowerCase(), ct = fval('contact').replace(/\D/g,'');
     const dup = Object.entries(pts).find(([,p])=>(p.name||'').trim().toLowerCase()===nm && (!ct || (p.contact||'').replace(/\D/g,'')===ct));
     if(dup && !(await _confirm(`⚠️ A patient named "${dup[1].name}" (${dup[0]}${dup[1].branch?', '+dup[1].branch:''}) already exists.\n\nAdd anyway as a separate record?`))) return;
+    // v71: returning patient from ANOTHER branch? (name + phone must match) → link instead of duplicating
+    if(!dup && !canSeeAllBranches() && ct.length>=7){
+      if(await _linkFromOtherBranch(fval('name'), fval('contact'))) return;
+    }
     const id = nextId(pts,'P');
     const _ph1=fval('photo'); _savePhoto(id,_ph1);
     pts[id] = {name:fval('name'),age:fval('age'),contact:fval('contact'),
@@ -4610,6 +4616,45 @@ function addPatient(){
     autoSavePatientsCSV();
     showPatients();
   });
+}
+
+// ── v71: returning patients from another branch ────────────────────────────
+async function _proxyAction(action, body){
+  if(!_appToken) throw new Error('Not logged in');
+  const r = await fetch(_EF_BASE + '/db-proxy', {
+    method:'POST',
+    headers:{ 'apikey':_SB_API_KEY, 'Authorization':'Bearer '+_SB_API_KEY, 'Content-Type':'application/json' },
+    body: JSON.stringify({ token:_appToken, action, body })
+  });
+  const t = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(t.error || ('HTTP '+r.status));
+  return t;
+}
+// Returns true if the patient was linked (caller should stop creating a new record).
+async function _linkFromOtherBranch(name, contact){
+  let items = [];
+  try{ items = ((await _proxyAction('find_patient', {name, contact}))||{}).items || []; }
+  catch(e){ return false; } // offline / lookup failed → just add normally
+  const m = items.find(x=>!x.linked);
+  if(!m) return false;
+  const ok = await _confirm(`🔗 Returning patient found!\n\n${m.name} (${m.id}) is already a patient of ${m.branch||'another branch'}${m.age?' · '+m.age+' yrs':''}${m.gender?' · '+m.gender:''}, with the same phone number.\n\nLink this record to your branch instead of creating a new one?`);
+  if(!ok) return false;
+  try{
+    const res = await _proxyAction('share_patient', {id:m.id, contact});
+    const row = res && res.patient;
+    if(!row) throw new Error('No record returned');
+    const pts = load(KEYS.patients);
+    pts[m.id] = Object.assign({}, row);
+    DB.set(KEYS.patients, pts);   // local only — the server already has it
+    _auditLog('UPDATE', 'patients', m.id, `Linked returning patient from ${m.branch}`);
+    closeModal();
+    toast(`✅ ${m.name} linked to your branch`);
+    showPatients();
+    return true;
+  }catch(e){
+    toast('⚠️ Could not link: '+e.message);
+    return true; // stay on the form; nothing was created
+  }
 }
 
 async function editPatient(id){
@@ -4768,7 +4813,7 @@ async function addApt(){
     const _selPt = pts[fval('patient_id')];
     const aptData = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:fval('status'),notes:fval('notes'),
-      branch: (_selPt && _selPt.branch) || _saveBranch() || 'Main Branch'};
+      branch: _saveBranch() || (_selPt && _selPt.branch) || 'Main Branch'};
     const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
     const _clash = _apptConflict(apts, aptData, null);
     if(_clash){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
@@ -5193,7 +5238,7 @@ async function addTx(){
       dentist:    fval('dentist'),
       cost:       fval('cost'),
       notes:      fval('notes'),
-      branch:     (pts[fval('patient_id')]||{}).branch || _saveBranch()||'Main Branch'
+      branch:     _saveBranch() || (pts[fval('patient_id')]||{}).branch || 'Main Branch'
     };
     txs[id] = txData;
     save(KEYS.treatments, txs, id);
@@ -5564,7 +5609,7 @@ function addBill(){
     const bil = load(KEYS.billing);
     const id  = nextId(bil,'B');
     const paid0 = parseFloat(form.paid||0);
-    bil[id] = {...form, branch: (pts[form.patient_id]||{}).branch || _saveBranch() || 'Main Branch', // v69.3: follow patient's branch
+    bil[id] = {...form, branch: _saveBranch() || (pts[form.patient_id]||{}).branch || 'Main Branch', // v69.3: follow patient's branch
       payments: paid0>0 ? [{date:form.date, amount:_money(paid0), method:form.payment_method||'Cash', notes:'Initial payment'}] : []};
     bil[id].status = _billStatus(bil[id]);
     save(KEYS.billing, bil, id);
@@ -8589,7 +8634,7 @@ function uploadXray(input, pid){
           type:         'X-Ray',
           notes:        '',
           image:        compressed,
-          branch:       p.branch || _saveBranch(),
+          branch:       _saveBranch() || p.branch,
           size:         Math.round(compressed.length*0.75/1024)+'KB'
         };
         DB.set(KEYS.xrays, xrays); // save locally only — images too large for Supabase free
