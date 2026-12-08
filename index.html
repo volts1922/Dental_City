@@ -972,7 +972,7 @@ async function _sbUpsertOneVerified(table, id, record){
 const _SB_COLS = {
   patients:     ['id','name','age','gender','contact','email','address','medical_history','allergies','branch','photo','philhealth_has','philhealth_member_id','updated_at'],
   appointments: ['id','patient_id','patient_name','date','time','dentist','type','status','branch','notes','updated_at'],
-  treatments:   ['id','patient_id','patient_name','date','procedure_name','tooth','dentist','cost','notes','branch','updated_at'],
+  treatments:   ['id','patient_id','patient_name','date','procedure_name','tooth','dentist','cost','notes','branch','bill_id','updated_at'],
   billing:      ['id','patient_id','patient_name','date','services','amount','paid','payment_method','status','branch','notes','payments','discount_type','discount_pct','discounted_amount','hmo_provider','hmo_card','philhealth_eligible','philhealth_covers','philhealth_patient','updated_at'],
   inventory:    ['id','name','category','quantity','unit','reorder','unit_cost','supplier','expiry','branch','updated_at'], // v69.5: inventory is branch-scoped (db-proxy v11)
   accounts:     ['id','name','role','branch','lastlogin','createdat','forcepasswordchange'],
@@ -3935,19 +3935,10 @@ async function quickAptStatus(id, status){
   save(KEYS.appointments, apts, id);
   toast(`✅ Marked as ${status}`);
 
-  // If marked Completed, offer to add treatment
+  // v77: completed visit → the treatment form opens straight away (staff can still close it)
+  try{ window[currentFn] && window[currentFn](); }catch(e){}
   if(status === 'Completed' && !_hasTreatmentForApt(id, apts[id].patient_id)){
-    const pts   = load(KEYS.patients);
-    const pname = (pts[apts[id].patient_id]||{}).name || 'Patient';
-    setTimeout(async ()=>{
-      if(await _confirm(`✅ Appointment completed!\n\n👉 Add Treatment record for ${pname}?\n\n"${apts[id].type||'Procedure'}" will be pre-filled.`)){
-        _addTxFromApt(apts[id]);
-      } else {
-        showDashboard();
-      }
-    }, 300);
-  } else {
-    showDashboard();
+    setTimeout(()=>_addTxFromApt(apts[id], id), 300);
   }
 }
 
@@ -5031,37 +5022,96 @@ async function addApt(){
 }
 
 // ── Add Treatment pre-filled from Appointment ─────────────────────────────────
-async function _addTxFromApt(apt, aptId){
+async function _addTxFromApt(apt, aptId, opts={}){
   setTimeout(_wireTxForm, 120);
-  openModal('Add Treatment', txForm({
+  openModal(opts.another ? 'Add Another Service' : 'Add Treatment', txForm({
     patient_id: apt.patient_id,
-    procedure:  apt.type,
-    date:       apt.date,
+    procedure:  opts.another ? '' : apt.type,
+    date:       cleanDate(apt.date) || today(),
     dentist:    apt.dentist
-  }), ()=>{
+  }), async ()=>{
     if(!fval('patient_id')||!fval('procedure')){ toast('Patient and Procedure required'); return; }
+    if(!parseFloat(fval('cost')) && !(await _confirm('💰 Cost is ₱0 — is that right?\n\nOK = save at ₱0 (e.g. free check-up)\nCancel = go back and enter the price'))) return;
     const txs = load(KEYS.treatments);
     const id  = nextId(txs,'T');
-    const txData = {patient_id:fval('patient_id'),procedure:fval('procedure'),date:fval('date'),
+    const pts = load(KEYS.patients);
+    const txData = {patient_id:fval('patient_id'), patient_name:(pts[fval('patient_id')]||{}).name||'',
+      procedure:fval('procedure'),date:fval('date'),
       tooth:fval('tooth'),dentist:fval('dentist'),cost:fval('cost'),notes:fval('notes'),
       branch: apt.branch || _saveBranch() || _defaultBranch(),
       apt_id: aptId || null};
     txs[id] = txData;
     save(KEYS.treatments, txs, id);
+    _completeVisitFor(txData.patient_id, txData.date, aptId);
     closeModal();
     toast('✅ Treatment saved!');
-
-    // ── Cascade to Billing ────────────────────────────────────────────────────
-    const pts   = load(KEYS.patients);
-    const pname = (pts[txData.patient_id]||{}).name||'Patient';
-    setTimeout(async ()=>{
-      if(await _confirm(`✅ Treatment saved!\n\n👉 Create a Bill for ${pname} now?\n\n"${txData.procedure}" will be auto-filled as Services Rendered.`)){
-        _addBillFromTx(txData);
-      } else {
-        showTreatments();
-      }
-    }, 300);
+    _afterTreatmentSaved(txData, apt, aptId);
   });
+}
+
+// v77: after a treatment — another service for the same visit, or one bill for the whole visit
+function _afterTreatmentSaved(txData, apt, aptId){
+  const pname = (load(KEYS.patients)[txData.patient_id]||{}).name || 'Patient';
+  setTimeout(async ()=>{
+    if(await _confirm(`✅ Saved: ${txData.procedure}\n\n➕ Add another service for ${pname} in this visit?\n\nOK = add another service\nCancel = make the bill now`)){
+      _addTxFromApt(apt || {patient_id:txData.patient_id, date:txData.date, dentist:txData.dentist, branch:txData.branch}, aptId, {another:true});
+    } else {
+      _addBillForVisit(txData.patient_id, txData.date, txData.branch);
+    }
+  }, 300);
+}
+
+// v77: saving a treatment completes the patient's visit that day (and their queue spot)
+function _completeVisitFor(pid, date, aptId){
+  const d = cleanDate(date) || today();
+  const apts = load(KEYS.appointments);
+  const ids = aptId && apts[aptId] ? [aptId] : Object.keys(apts).filter(k=>apts[k].patient_id===pid && cleanDate(apts[k].date)===d && apts[k].status==='Scheduled');
+  ids.forEach(k=>{ if(apts[k] && apts[k].status!=='Completed' && apts[k].status!=='Cancelled'){ apts[k].status='Completed'; apts[k].updated_at=new Date().toISOString(); save(KEYS.appointments, apts, k); } });
+  if(d===today()){
+    try{ const q=_loadQueue(); let ch=false; q.forEach(x=>{ if((x.patientId===pid || ids.includes(x.aptId)) && (x.status==='Waiting'||x.status==='In Chair')){ x.status='Done'; x.finishedAt=Date.now(); ch=true; } }); if(ch) _saveQueue(q); }catch(e){}
+  }
+}
+
+// v77: treatments of a visit that are not on any bill yet (older records: matched by bill date + service name)
+function _unbilledTreatments(pid, date){
+  const d = cleanDate(date) || today();
+  const bills = Object.values(load(KEYS.billing)||{}).filter(b=>b.patient_id===pid && cleanDate(b.date)===d);
+  return Object.entries(load(KEYS.treatments)||{}).filter(([,t])=>{
+    if(t.patient_id!==pid || cleanDate(t.date)!==d || t.bill_id) return false;
+    const pr = String(t.procedure||'').trim().toLowerCase();
+    return !bills.some(b=>String(b.services||'').toLowerCase().split(',').map(x=>x.trim()).includes(pr));
+  });
+}
+
+// v77: ONE bill for everything done in the visit — services listed, total added up
+function _addBillForVisit(pid, date, branch){
+  const list = _unbilledTreatments(pid, date);
+  if(!list.length){ toast('✅ Everything for this visit is already billed'); try{ window[currentFn] && window[currentFn](); }catch(e){} return; }
+  const services = list.map(([,t])=>t.procedure).join(', ');
+  const total = _money(list.reduce((s,[,t])=>s+_money(t.cost),0));
+  openModal(list.length>1 ? `New Bill — ${list.length} services` : 'New Bill', billForm({
+    patient_id: pid, date: cleanDate(date)||today(), services, amount: String(total)
+  }), async ()=>{
+    if(!fval('patient_id')){ toast('Select a patient'); return; }
+    const form = _readBillForm(); if(!form) return;
+    if(!_money(form.amount) && !(await _confirm('💰 This bill is ₱0 — is that right?'))) return;
+    const bil  = load(KEYS.billing);
+    const id   = nextId(bil,'B');
+    const paid0 = parseFloat(form.paid||0);
+    bil[id] = {...form, branch: branch || _saveBranch() || _defaultBranch(),
+      payments: paid0>0 ? [{date:form.date, amount:_money(paid0), method:form.payment_method||'Cash', notes:'Initial payment'}] : []};
+    bil[id].status = _billStatus(bil[id]);
+    save(KEYS.billing, bil, id);
+    // mark those treatments as billed so they never land on a second bill
+    const txs = load(KEYS.treatments);
+    list.forEach(([tid])=>{ if(txs[tid]){ txs[tid].bill_id = id; txs[tid].updated_at = new Date().toISOString(); save(KEYS.treatments, txs, tid); } });
+    closeModal();
+    toast('✅ Bill saved! All records complete 🎉');
+    showBilling();
+  });
+  if(list.length>1) setTimeout(()=>{ const h=document.getElementById('apt_suggestions'); if(h) h.innerHTML = list.map(([,t])=>`<span style="font-size:11px;background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:3px 8px">${_esc(t.procedure)} · ${fmt(t.cost)}</span>`).join(''); }, 200);
+  else setTimeout(()=>billAutoFillServices(pid), 150);
+  _wireBillForm();
 }
 
 // ── Add Bill pre-filled from Treatment ───────────────────────────────────────
@@ -5408,7 +5458,7 @@ function txForm(d={}){
       <select class="form-control" id="f_patient_id">
         <option value="">-- Select Patient --</option>${patientOptions(d.patient_id)}
       </select></div>
-    ${formRow('Procedure *','procedure',d.procedure||'',null,['Check-up / Consultation', 'Oral Prophylaxis / Cleaning', 'Scaling and Root Planing', 'Tooth Extraction (Simple)', 'Tooth Extraction (Surgical)', 'Tooth Filling (Composite)', 'Tooth Filling (Amalgam)', 'Root Canal Treatment', 'Crown (Porcelain)', 'Crown (Metal)', 'Crown (Zirconia)', 'Bridge', 'Dental Implant', 'Denture (Full)', 'Denture (Partial)', 'Braces (Metal)', 'Braces (Ceramic)', 'Braces Adjustment', 'Retainer', 'Teeth Whitening', 'Veneers', 'Bonding', 'Fluoride Treatment', 'Fissure Sealant', 'Space Maintainer', 'Gingivectomy', 'Apicoectomy', 'Jaw Surgery', 'TMJ Treatment', 'Night Guard / Mouthguard', 'Orthodontic Consultation', 'Pediatric Dentistry', 'Emergency / Pain Relief', 'X-Ray (Periapical)', 'X-Ray (Panoramic)', 'X-Ray (Bitewing)', 'Other'])}
+    ${formRow('Procedure *','procedure',d.procedure||'',null,[...(d.procedure?[]:['']), 'Check-up / Consultation', 'Oral Prophylaxis / Cleaning', 'Scaling and Root Planing', 'Tooth Extraction (Simple)', 'Tooth Extraction (Surgical)', 'Tooth Filling (Composite)', 'Tooth Filling (Amalgam)', 'Root Canal Treatment', 'Crown (Porcelain)', 'Crown (Metal)', 'Crown (Zirconia)', 'Bridge', 'Dental Implant', 'Denture (Full)', 'Denture (Partial)', 'Braces (Metal)', 'Braces (Ceramic)', 'Braces Adjustment', 'Retainer', 'Teeth Whitening', 'Veneers', 'Bonding', 'Fluoride Treatment', 'Fissure Sealant', 'Space Maintainer', 'Gingivectomy', 'Apicoectomy', 'Jaw Surgery', 'TMJ Treatment', 'Night Guard / Mouthguard', 'Orthodontic Consultation', 'Pediatric Dentistry', 'Emergency / Pain Relief', 'X-Ray (Periapical)', 'X-Ray (Panoramic)', 'X-Ray (Bitewing)', 'Other'])}
     ${formRow('Date *','date',d.date||today(),'date')}
     ${formRow('Tooth No. (FDI)','tooth',d.tooth)}
     ${_dentistField(d.dentist)}
@@ -5425,8 +5475,9 @@ async function addTx(){
     return;
   }
   setTimeout(_wireTxForm, 120);
-  openModal('Add Treatment', txForm(), ()=>{
+  openModal('Add Treatment', txForm(), async ()=>{
     if(!fval('patient_id')||!fval('procedure')){ toast('Patient and Procedure required'); return; }
+    if(!parseFloat(fval('cost')) && !(await _confirm('💰 Cost is ₱0 — is that right?\n\nOK = save at ₱0 (e.g. free check-up)\nCancel = go back and enter the price'))) return;
     const txs  = load(KEYS.treatments);
     const id   = nextId(txs,'T');
     const txData = {
@@ -5442,10 +5493,13 @@ async function addTx(){
     };
     txs[id] = txData;
     save(KEYS.treatments, txs, id);
+    _completeVisitFor(txData.patient_id, txData.date, null);   // v77
     closeModal();
     toast('✅ Treatment saved!');
+    _afterTreatmentSaved(txData, null, null);   // v77: another service, or one bill for the visit
+    return;
 
-    // ── Cascade to Billing ────────────────────────────────────────────────────
+    // ── Cascade to Billing (replaced in v77) ────────────────────────────────────────────────────
     const pname = (pts[txData.patient_id]||{}).name||'Patient';
     setTimeout(async ()=>{
       if(await _confirm(`✅ Treatment saved!\n\n👉 Create a Bill for ${pname} now?\n\n"${txData.procedure}" will be auto-filled as Services Rendered.`)){
@@ -5811,9 +5865,10 @@ function applyBillDiscount(){
 function addBill(){
   const pts = load(KEYS.patients);
   if(!Object.keys(pts).length){ toast('Add patients first!'); return; }
-  openModal('New Bill', billForm(), ()=>{
+  openModal('New Bill', billForm(), async ()=>{
     if(!fval('patient_id')){ toast('Select a patient'); return; }
     const form = _readBillForm(); if(!form) return;
+    if(!_money(form.amount) && !(await _confirm('💰 This bill is ₱0 — is that right?'))) return;
     const bil = load(KEYS.billing);
     const id  = nextId(bil,'B');
     const paid0 = parseFloat(form.paid||0);

@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v76.0'; // v76.0: easier staff forms, price auto-fill, money changes logged + locked
+const CACHE_VER = 'dental-city-clinic-v77.0'; // v77.0: one bill per visit, Done opens treatment, treatment completes visit, ₱0 check
 const urlsToCache = [
   './',
   './index.html',
