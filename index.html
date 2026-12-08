@@ -1295,6 +1295,26 @@ function saveClinic(data){
 const load = k => DB.get(k);
 
 // ── AUDIT LOGGING — Track all data changes ──────────────────────────────────
+// v76: "Paid ₱1,500 → ₱500" style entries for every bill / payment / inventory change
+function _auditMoneyChange(table, id, before, after){
+  if(!after) return;
+  const peso = x => '₱'+_money(x).toLocaleString('en-PH',{minimumFractionDigits:2});
+  const parts = [];
+  if(table==='billing'){
+    if(before==='new'){ _auditLog('CREATE','billing',id,`New bill ${peso(_billNet(after))}${_billPaid(after)>0?' (paid '+peso(_billPaid(after))+')':''} · ${after.services||''}`); return; }
+    if(_money(before.amount)!==_money(after.amount)) parts.push(`Total ${peso(before.amount)} → ${peso(after.amount)}`);
+    if(_billNet(before)!==_billNet(after)) parts.push(`Net ${peso(_billNet(before))} → ${peso(_billNet(after))}`);
+    if(_billPaid(before)!==_billPaid(after)) parts.push(`Paid ${peso(_billPaid(before))} → ${peso(_billPaid(after))}`);
+    const pb=(before.payments||[]).length, pa=(after.payments||[]).length;
+    if(pb!==pa) parts.push(pa>pb?`payment added (${pa})`:`payment removed (${pb} → ${pa})`);
+  } else {
+    if(before==='new'){ _auditLog('CREATE','inventory',id,`New item ${after.name||''} · qty ${after.quantity||0}`); return; }
+    if(String(before.quantity)!==String(after.quantity)) parts.push(`Qty ${before.quantity||0} → ${after.quantity||0}`);
+    if(String(before.unit_cost)!==String(after.unit_cost)) parts.push(`Unit cost ${before.unit_cost||0} → ${after.unit_cost||0}`);
+    if(String(before.name)!==String(after.name)) parts.push(`Name ${before.name||''} → ${after.name||''}`);
+  }
+  if(parts.length) _auditLog('UPDATE', table, id, (table==='inventory'?(after.name||'')+': ':'')+parts.join(' · '));
+}
 async function _auditLog(action, table, recordId, changes=''){
   if(!_loggedInUser || !_appToken) return;
   try{
@@ -1314,7 +1334,12 @@ async function _auditLog(action, table, recordId, changes=''){
 // save: writes locally AND upserts only the changed record to Supabase
 // Pass _changedId when you know which record changed (add/edit/delete)
 const save = (k, v, _changedId=null) => {
+  // v76: remember the previous version of a bill / inventory item so the change can be logged
+  const _tbl = k.replace('dc_default_','');
+  let _before = null;
+  if(_changedId && (_tbl==='billing' || _tbl==='inventory')){ try{ const o=DB.get(k)||{}; _before = o[_changedId] ? JSON.parse(JSON.stringify(o[_changedId])) : 'new'; }catch(e){} }
   DB.set(k, v);
+  if(_before) try{ _auditMoneyChange(_tbl, _changedId, _before, v[_changedId]); }catch(e){}
   const table = k.replace('dc_default_','');
   if(!['patients','appointments','treatments','billing','inventory','philhealth_claims'].includes(table)) return;
 
@@ -3512,6 +3537,62 @@ function patientOptions(sel=''){
   return Object.entries(pts).map(([id,p])=>
     `<option value="${id}"${sel===id?' selected':''}>${_esc(p.name)} (${id})</option>`).join('');
 }
+// ── v76: easier forms for front-desk staff ─────────────────────────────────
+function _knownDentists(){
+  const set = {};
+  const add = d => { const n = String(d||'').replace(/^dr\.?\s*/i,'').trim(); if(n && n!=='—') set[n.toLowerCase()] = 'Dr. '+n; };
+  try{ Object.values(load(KEYS.appointments)||{}).forEach(a=>add(a.dentist)); }catch(e){}
+  try{ Object.values(load(KEYS.treatments)||{}).forEach(t=>add(t.dentist)); }catch(e){}
+  return Object.values(set).sort();
+}
+function _dentistField(val){
+  const v = String(val||'').trim()==='Dr.' ? '' : (val||'');
+  return `<div class="form-group"><label class="form-label">Dentist</label>
+    <input class="form-control" id="f_dentist" list="f_dentist_list" value="${_esc(v)}" placeholder="Pick or type, e.g. Dr. Cruz" autocomplete="off">
+    <datalist id="f_dentist_list">${_knownDentists().map(d=>`<option value="${_esc(d)}">`).join('')}</datalist></div>`;
+}
+// last price charged for a procedure (treatments first, then bills) — so staff don't retype prices
+function _lastPrice(proc){
+  const p = String(proc||'').trim().toLowerCase(); if(!p) return 0;
+  const hits = [];
+  try{ Object.values(load(KEYS.treatments)||{}).forEach(t=>{ if(String(t.procedure||'').trim().toLowerCase()===p && parseFloat(t.cost)>0) hits.push([cleanDate(t.date)||'', parseFloat(t.cost)]); }); }catch(e){}
+  if(!hits.length) try{ Object.values(load(KEYS.billing)||{}).forEach(b=>{ if(String(b.services||'').trim().toLowerCase()===p && parseFloat(b.amount)>0) hits.push([cleanDate(b.date)||'', parseFloat(b.amount)]); }); }catch(e){}
+  hits.sort((a,b)=>b[0].localeCompare(a[0]));
+  return hits.length ? hits[0][1] : 0;
+}
+function _wireTxForm(){
+  const pr = document.getElementById('f_procedure'), co = document.getElementById('f_cost'); if(!pr || !co) return;
+  const hint = document.createElement('div'); hint.style.cssText='font-size:11px;color:var(--muted);margin-top:4px'; co.after(hint);
+  const fill = (force)=>{ const lp=_lastPrice(pr.value);
+    if(lp && (force || !parseFloat(co.value))){ co.value = lp; co.dataset.auto='1'; hint.textContent='💡 Last price used for this procedure — change it if needed'; }
+    else if(!lp) hint.textContent=''; };
+  pr.addEventListener('change', ()=>fill(co.dataset.auto==='1' || !parseFloat(co.value)));
+  co.addEventListener('input', ()=>{ co.dataset.auto=''; hint.textContent=''; });
+  fill(false);
+}
+// bill form: one clear summary line + "Paid in full"
+function _billSummary(){
+  const el = document.getElementById('bill_summary'); if(!el) return;
+  const amt  = _money(document.getElementById('f_amount')?.value);
+  const net  = _money(document.getElementById('f_discounted_amount')?.value || amt);
+  const paid = _money(document.getElementById('f_paid')?.value);
+  const disc = Math.max(0, _money(amt-net)), bal = Math.max(0, _money(net-paid));
+  el.innerHTML = `<div style="display:flex;justify-content:space-between"><span>Total</span><b>${fmt(amt)}</b></div>`+
+    (disc>0?`<div style="display:flex;justify-content:space-between;color:var(--green)"><span>Discount</span><b>− ${fmt(disc)}</b></div>`:'')+
+    `<div style="display:flex;justify-content:space-between;font-size:16px;border-top:1px solid var(--border);margin-top:4px;padding-top:4px"><span>Patient pays</span><b>${fmt(net)}</b></div>`+
+    `<div style="display:flex;justify-content:space-between;color:${bal>0?'#DC2626':'#16A34A'}"><span>${bal>0?'Balance after this payment':'Fully paid'}</span><b>${bal>0?fmt(bal):'✅'}</b></div>`;
+}
+function _billPaidInFull(){ const n=document.getElementById('f_discounted_amount')?.value||document.getElementById('f_amount')?.value||0; const p=document.getElementById('f_paid'); if(p){ p.value=_money(n); _billSummary(); } }
+function _wireBillForm(){
+  setTimeout(()=>{
+    ['f_amount','f_paid','f_discount_pct'].forEach(id=>{ const e=document.getElementById(id); if(e){ e.addEventListener('input', ()=>{ try{calculatePhilHealthShare();}catch(x){} applyBillDiscount(); _billSummary(); }); } });
+    const dt=document.getElementById('f_discount_type'); if(dt) dt.addEventListener('change', _billSummary);
+    try{ applyBillDiscount(); }catch(x){} _billSummary();
+  }, 120);
+}
+// v76: only Owner/Admin may reduce money already received
+function _canReduceMoney(){ return ['Owner','Admin','Developer'].includes(currentRole); }
+
 function formRow(label, key, val='', type='text', opts=null){
   if(opts){
     return `<div class="form-group"><label class="form-label">${label}</label>
@@ -4295,11 +4376,27 @@ async function approveIntake(id){
       return (_ct.length>=7 && pc===_ct && (pn===_nm || !_nm)) || (!_ct && pn && pn===_nm);
     });
     if(_dup && (await _confirm(`"${_esc(_dup[1].name)}" already exists (${_dup[0]}${_dup[1].branch?', '+_esc(_dup[1].branch):''}).\n\nOK = use the existing patient (no duplicate)\nCancel = create a new separate record`))){
+      // v75.5: copy the form's details into the existing record — fill blanks, and add new
+      // allergy / medical notes rather than dropping them (nothing staff entered is overwritten)
+      const _ex = pts[_dup[0]]; let _changed = false;
+      ['age','gender','email','address'].forEach(k=>{ if(!String(_ex[k]||'').trim() && String(r[k]||'').trim()){ _ex[k]=r[k]; _changed=true; } });
+      ['allergies','medical_history'].forEach(k=>{
+        const nw=String(r[k]||'').trim(), old=String(_ex[k]||'').trim();
+        if(!nw || old.toLowerCase().includes(nw.toLowerCase())) return;
+        _ex[k] = old ? old+'\n['+today()+' intake] '+nw : nw; _changed=true;
+      });
+      if(_changed){
+        _ex.updated_at = new Date().toISOString(); DB.set(KEYS.patients, pts);
+        if(!(await _sbUpsertOneVerified('patients', _dup[0], _ex))){
+          await _sbFetch(`patient_intake?id=eq.${encodeURIComponent(id)}`, 'PATCH', { status:'pending' }).catch(()=>{});
+          toast('⚠️ Could not reach the server — the request is back to Pending, please try again.'); showPendingIntake(); return;
+        }
+      }
       await _sbFetch(`patient_intake?id=eq.${encodeURIComponent(id)}`, 'PATCH', { status:'approved' });
-      _auditLog('UPDATE', 'patients', _dup[0], `Online intake linked to existing patient: ${_esc(r.name)}`);
-      toast(`✅ Linked to existing patient ${_dup[0]}`);
+      _auditLog('UPDATE', 'patients', _dup[0], `Online intake linked to existing patient: ${_esc(r.name)}${_changed?' (details updated from the form)':''}`);
+      toast(`✅ Linked to existing patient ${_dup[0]}${_changed?' — details updated':''}`);
       showPendingIntake();
-      if(r.procedure || r.preferred_date) _scheduleApptFor(_dup[0], r.procedure, r.preferred_date, r.preferred_time);
+      await _afterIntakeApprove(_dup[0], r);
       return;
     }
     const newId = nextId(pts, 'P');
@@ -4333,12 +4430,37 @@ async function approveIntake(id){
     toast(`✅ Patient added as ${newId}`);
     showPendingIntake();
 
-    if(await _confirm(`Schedule their appointment now?${r.procedure?`\n\n"${_esc(r.procedure)}" will be pre-filled as the procedure.`:''}${r.preferred_date?`\nRequested: ${_esc(r.preferred_date)}${r.preferred_time?' '+_esc(r.preferred_time):''}`:''}`)){
-      _scheduleApptFor(newId, r.procedure, r.preferred_date, r.preferred_time);
-    }
+    await _afterIntakeApprove(newId, r);
   }catch(e){
     toast('❌ Error approving: ' + e.message);
   }
+}
+
+// v75.5: after approving a request — patient at the desk → straight into today's queue;
+// otherwise open the schedule form for another day
+async function _afterIntakeApprove(pid, r){
+  const whenNote = r.preferred_date ? `\nRequested: ${r.preferred_date}${r.preferred_time?' '+r.preferred_time:''}` : '';
+  if(await _confirm(`🚶 Is the patient here now?\n\nOK = add to today's queue\nCancel = schedule an appointment${whenNote}`)){
+    _queueTodayFor(pid, r.procedure);
+  } else if(r.procedure || r.preferred_date || await _confirm('Schedule their appointment now?')){
+    _scheduleApptFor(pid, r.procedure, r.preferred_date, r.preferred_time);
+  }
+}
+// v75.5: today's appointment (reused if one exists) + queue spot, in one step
+function _queueTodayFor(pid, type){
+  const p = load(KEYS.patients)[pid]; if(!p){ toast('❌ Patient not found'); return; }
+  const apts = load(KEYS.appointments); const td = today();
+  let aid = Object.keys(apts).find(k=>apts[k].patient_id===pid && cleanDate(apts[k].date)===td && !['Cancelled','No-show','Completed'].includes(apts[k].status));
+  if(!aid){
+    aid = nextId(apts,'A'); const nw = new Date();
+    apts[aid] = { patient_id:pid, patient_name:p.name||'', date:td,
+      time:String(nw.getHours()).padStart(2,'0')+':'+String(nw.getMinutes()).padStart(2,'0'),
+      dentist:'', type:type||'Check-up / Consultation', status:'Scheduled', notes:'Walk-in (QR form)',
+      branch: _saveBranch() || p.branch || _defaultBranch() };
+    save(KEYS.appointments, apts, aid);
+  }
+  navigate('Queue','showQueue');
+  _addToQueue(aid, p.name||'Patient', cleanTime(apts[aid].time)||'', apts[aid].type||'', apts[aid].dentist||'', pid);
 }
 
 // Opens the standard appointment-scheduling modal pre-filled for a given patient/procedure
@@ -4832,7 +4954,7 @@ function aptForm(d={}){
       </select></div>
     ${formRow('Date *','date',d.date||today(),'date')}
     ${formRow('Time','time',d.time||'09:00','time')}
-    ${formRow('Dentist','dentist',d.dentist||'Dr. ')}
+    ${_dentistField(d.dentist)}
     ${formRow('Type','type',d.type||'Check-up / Consultation',null,PROCEDURE_TYPES)}
     ${formRow('Status','status',d.status||'Scheduled',null,['Scheduled','Completed','Cancelled','No-show'])}
     ${formRow('Notes','notes',d.notes)}`;
@@ -4897,6 +5019,7 @@ async function addApt(){
 
     // ── Cascade prompt ────────────────────────────────────────────────────────
     const pname = (pts[aptData.patient_id]||{}).name||'Patient';
+    if(aptData.status!=='Completed'){ showAppointments(); return; }   // v76: no "add treatment?" popup for future visits
     setTimeout(async ()=>{
       if(await _confirm(`✅ Appointment saved!\n\n👉 Add Treatment for ${pname} now?\n\n"${aptData.type}" will be auto-filled as the Procedure.`)){
         _addTxFromApt(aptData);
@@ -4909,6 +5032,7 @@ async function addApt(){
 
 // ── Add Treatment pre-filled from Appointment ─────────────────────────────────
 async function _addTxFromApt(apt, aptId){
+  setTimeout(_wireTxForm, 120);
   openModal('Add Treatment', txForm({
     patient_id: apt.patient_id,
     procedure:  apt.type,
@@ -4963,6 +5087,7 @@ function _addBillFromTx(tx){
   });
   // Pre-load appointment suggestions
   setTimeout(()=>billAutoFillServices(tx.patient_id), 150);
+  _wireBillForm();
 }
 
 async function editApt(id){
@@ -5286,7 +5411,7 @@ function txForm(d={}){
     ${formRow('Procedure *','procedure',d.procedure||'',null,['Check-up / Consultation', 'Oral Prophylaxis / Cleaning', 'Scaling and Root Planing', 'Tooth Extraction (Simple)', 'Tooth Extraction (Surgical)', 'Tooth Filling (Composite)', 'Tooth Filling (Amalgam)', 'Root Canal Treatment', 'Crown (Porcelain)', 'Crown (Metal)', 'Crown (Zirconia)', 'Bridge', 'Dental Implant', 'Denture (Full)', 'Denture (Partial)', 'Braces (Metal)', 'Braces (Ceramic)', 'Braces Adjustment', 'Retainer', 'Teeth Whitening', 'Veneers', 'Bonding', 'Fluoride Treatment', 'Fissure Sealant', 'Space Maintainer', 'Gingivectomy', 'Apicoectomy', 'Jaw Surgery', 'TMJ Treatment', 'Night Guard / Mouthguard', 'Orthodontic Consultation', 'Pediatric Dentistry', 'Emergency / Pain Relief', 'X-Ray (Periapical)', 'X-Ray (Panoramic)', 'X-Ray (Bitewing)', 'Other'])}
     ${formRow('Date *','date',d.date||today(),'date')}
     ${formRow('Tooth No. (FDI)','tooth',d.tooth)}
-    ${formRow('Dentist','dentist',d.dentist||'Dr. ')}
+    ${_dentistField(d.dentist)}
     ${formRow('Cost (₱)','cost',d.cost||'0','number')}
     ${formRow('Notes','notes',d.notes)}`;
 }
@@ -5299,6 +5424,7 @@ async function addTx(){
     }
     return;
   }
+  setTimeout(_wireTxForm, 120);
   openModal('Add Treatment', txForm(), ()=>{
     if(!fval('patient_id')||!fval('procedure')){ toast('Patient and Procedure required'); return; }
     const txs  = load(KEYS.treatments);
@@ -5560,6 +5686,9 @@ function billForm(d={}){
     </div>
     ${formRow('Total Amount (₱)','amount',d.amount||'0','number')}
     
+    <div id="bill_summary" style="background:var(--bg);border:1.5px solid var(--border);border-radius:10px;padding:10px 12px;margin:4px 0 12px;font-size:13px"></div>
+    <details id="bill_more" ${(d.discount_type||d.philhealth_eligible)?'open':''} style="margin-bottom:12px">
+      <summary style="cursor:pointer;font-weight:700;color:var(--blue);font-size:13px;padding:6px 0">➕ Discount · Senior / PWD · PhilHealth · HMO</summary>
     <!-- PhilHealth Coverage Calculator (MVP) -->
     <div style="background:#F0FDF4;border-left:4px solid #16A34A;padding:12px;border-radius:6px;margin-top:12px">
       <label class="form-label" style="color:#15803D">💚 PhilHealth Coverage</label>
@@ -5609,8 +5738,13 @@ function billForm(d={}){
       </div>
       <div id="f_discount_preview" style="font-size:12px;color:var(--green);font-weight:700;margin-top:5px"></div>
     </div>
-    ${formRow('Amount After Discount (₱)','discounted_amount',(d.discounted_amount??d.amount??'0'),'number')}
-    ${formRow('Amount Paid (₱)','paid',d.paid||'0','number')}
+    </details>
+    <input type="hidden" id="f_discounted_amount" value="${_esc(String(d.discounted_amount??d.amount??'0'))}">
+    <div class="form-group"><label class="form-label">Amount Paid Now (₱)</label>
+      <div style="display:flex;gap:6px">
+        <input class="form-control" id="f_paid" type="number" min="0" step="0.01" value="${_esc(String(d.paid||'0'))}" style="flex:1">
+        <button type="button" class="btn btn-sm" style="background:#DCFCE7;color:#16A34A;border:1px solid #86EFAC;white-space:nowrap" onclick="_billPaidInFull()">💵 Paid in full</button>
+      </div></div>
     ${formRow('Payment Method','payment_method',d.payment_method||'Cash',null,['Cash','Card','GCash','Maya','Bank Transfer','HMO','PhilHealth','Other'])}
     ${formRow('Notes','notes',d.notes)}`;
 }
@@ -5689,14 +5823,7 @@ function addBill(){
     save(KEYS.billing, bil, id);
     closeModal(); toast('✅ Bill saved!'); showBilling();
   });
-  // Attach amount change listener after modal renders
-  setTimeout(()=>{
-    const amtField = document.getElementById('f_amount');
-    if(amtField) {
-      amtField.addEventListener('change', ()=>{ calculatePhilHealthShare(); applyBillDiscount(); });
-      amtField.addEventListener('input', ()=>{ calculatePhilHealthShare(); applyBillDiscount(); });
-    }
-  }, 100);
+  _wireBillForm();   // v76: live summary + discount/PhilHealth recalculation
 }
 
 async function editBill(id){
@@ -5707,6 +5834,7 @@ async function editBill(id){
     if(!(await _checkCloudVersion('billing', id, bil[id]))) return;
     const prevPaid = _billPaid(bil[id]);
     const newPaid  = _money(form.paid);
+    if(newPaid < prevPaid - 0.005 && !_canReduceMoney()){ toast('🔒 Only the Owner/Admin can reduce a payment already received'); return; }
     bil[id] = {...bil[id], ...form, updated_at:new Date().toISOString()};
     // Keep the itemised payment history in step with a manually edited "Amount Paid"
     if(Math.abs(newPaid-prevPaid) > 0.005){
@@ -5719,6 +5847,7 @@ async function editBill(id){
   });
   // Show appointment suggestions for the existing patient
   setTimeout(()=>{ billAutoFillServices(bil[id]?.patient_id); applyBillDiscount(); calculatePhilHealthShare(); }, 150);
+  _wireBillForm();
 }
 
 function markPaid(id){
@@ -5922,6 +6051,7 @@ function viewPayments(id){
 
 // ── INSTALLMENT: Delete a single payment entry ────────────────────────────────
 async function deletePayment(billId, payIndex){
+  if(!_canReduceMoney()){ toast('🔒 Only the Owner/Admin can remove a payment'); return; }
   if(!(await _confirm('Remove this payment entry? The amount will be deducted from the total paid.'))) return;
   const bil = load(KEYS.billing);
   const b   = bil[billId];
