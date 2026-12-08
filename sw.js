@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v75.0'; // v75.0: easier to use (walk-in button, staff menu, patient list, phone required)
+const CACHE_VER = 'dental-city-clinic-v75.2'; // v75.2: several patients in the chair at once (one per dentist), queue fits phones
 const urlsToCache = [
   './',
   './index.html',

@@ -439,6 +439,16 @@ select.form-control{
   .col-opt{display:none!important;}
 }
 
+/* v75.1: queue on phones — no sideways scroll; time + status move under the name */
+.q-mobile-only{display:none;}
+@media (max-width:700px){
+  #main table.q-table{display:table!important;overflow:visible!important;}
+  .q-table .q-time,.q-table .q-status{display:none!important;}
+  .q-table .q-mobile-only{display:block;}
+  #main .q-table td{white-space:normal!important;padding:10px 6px!important;}
+  .q-table td:last-child>div{flex-direction:column;align-items:stretch;}
+}
+
 /* v69.1: phones — any wide table can be swiped left/right instead of being cut off */
 @media (max-width:768px){
   #main table,.modal-body table,#modalBody table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;}
@@ -10331,7 +10341,9 @@ function _renderQueue(){
     'No-show':     {bg:'#FEE2E2',color:'#DC2626',icon:'❌'},
   };
 
-  const serving = queue.find(q=>q.status==='In Chair');
+  // v75.2: several patients can be in the chair at once (one per dentist)
+  const servingList = queue.filter(q=>q.status==='In Chair');
+  const serving = servingList[0];
   const waiting = queue.filter(q=>q.status==='Waiting');
   const done    = queue.filter(q=>q.status==='Done');
   const noshow  = queue.filter(q=>q.status==='No-show');
@@ -10343,15 +10355,16 @@ function _renderQueue(){
     return `<tr style="background:${q.status==='In Chair'?'rgba(37,99,235,0.04)':'transparent'}">
       <td style="padding:12px 10px;font-size:22px;font-weight:900;color:${q.status==='In Chair'?'var(--blue)':'var(--muted)'};text-align:center;width:40px">${q.status==='Waiting'?q.qNum:'—'}</td>
       <td style="padding:12px 10px">
-        <div style="font-weight:700;font-size:14px;color:var(--navy)">${q.patientName}</div>
-        <div style="font-size:12px;color:var(--muted)">${q.type||'—'} · Dr. ${_esc(q.dentist||'—')}</div>
+        <div style="font-weight:700;font-size:14px;color:var(--navy)">${_esc(q.patientName)}</div>
+        <div style="font-size:12px;color:var(--muted)">${_esc(q.type||'—')} · ${_drLabel(q.dentist)}</div>
+        <div class="q-mobile-only" style="font-size:11px;margin-top:3px;color:${sb.color};font-weight:700">${sb.icon} ${q.status} · ${q.time||''}</div>
         ${q.notes?`<div style="font-size:11px;color:var(--blue);margin-top:2px">📝 ${_esc(q.notes)}</div>`:''}
       </td>
-      <td style="padding:12px 10px;text-align:center">
+      <td class="q-time" style="padding:12px 10px;text-align:center">
         <div style="font-size:12px;font-weight:600;color:var(--muted)">${q.time||'—'}</div>
         ${waitMins!==null&&q.status==='Waiting'?`<div style="font-size:10px;color:${waitMins>20?'#DC2626':'var(--muted)'}">⏱ ${waitMins}m waiting</div>`:''}
       </td>
-      <td style="padding:12px 10px;text-align:center">
+      <td class="q-status" style="padding:12px 10px;text-align:center">
         <span style="background:${sb.bg};color:${sb.color};padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700">
           ${sb.icon} ${q.status}
         </span>
@@ -10368,27 +10381,30 @@ function _renderQueue(){
               onclick="_setQueueStatus(${i},'Done')">✅ Done</button>`:''}
           ${q.status==='Done'||q.status==='No-show'?`
             <span style="font-size:11px;color:var(--muted)">${q.finishedAt?new Date(q.finishedAt).toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit'}):''}</span>`:''}
-          <button class="btn btn-sm" style="background:#F1F5F9;color:var(--muted);font-size:11px"
-            onclick="_removeFromQueue(${i})">🗑</button>
+          <button class="btn btn-sm" style="background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;font-size:11px"
+            title="Remove from today's queue" onclick="_removeFromQueue(${i})">🗑 Remove</button>
         </div>
       </td>
     </tr>`;
   }).join('') : `<tr><td colspan="5" style="text-align:center;padding:30px;color:var(--muted)">Queue is empty — add patients below</td></tr>`;
 
   // Now serving banner
-  const nowServing = serving ? `
+  const nowServing = servingList.length ? `
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-bottom:16px">
+    ${servingList.map(sv=>`
     <div style="background:linear-gradient(135deg,#1A3A5C,#2563EB);color:#fff;border-radius:14px;
-      padding:20px 24px;margin-bottom:16px;display:flex;align-items:center;gap:16px;box-shadow:0 4px 20px rgba(37,99,235,0.3)">
-      <div style="font-size:40px">🦷</div>
-      <div>
-        <div style="font-size:11px;font-weight:600;letter-spacing:2px;opacity:.7;text-transform:uppercase">Now In Chair</div>
-        <div style="font-size:22px;font-weight:800;font-family:var(--font-serif)">${serving.patientName}</div>
-        <div style="font-size:13px;opacity:.8">${serving.type||'—'} · Dr. ${_esc(serving.dentist||'—')} · ${serving.time||'—'}</div>
+      padding:14px 18px;display:flex;align-items:center;gap:12px;box-shadow:0 4px 20px rgba(37,99,235,0.3)">
+      <div style="font-size:30px">🦷</div>
+      <div style="min-width:0">
+        <div style="font-size:10px;font-weight:600;letter-spacing:2px;opacity:.7;text-transform:uppercase">In Chair · ${_drLabel(sv.dentist)}</div>
+        <div style="font-size:18px;font-weight:800;font-family:var(--font-serif);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_esc(sv.patientName)}</div>
+        <div style="font-size:12px;opacity:.8">${_esc(sv.type||'—')} · ${sv.time||'—'}</div>
       </div>
       <div style="margin-left:auto;text-align:center">
-        <div style="font-size:28px;font-weight:900">#${serving.qNum||'—'}</div>
+        <div style="font-size:22px;font-weight:900">#${sv.qNum||'—'}</div>
         <div style="font-size:10px;opacity:.7">Queue #</div>
       </div>
+    </div>`).join('')}
     </div>` : `
     <div style="background:var(--bg);border:2px dashed var(--border);border-radius:14px;
       padding:16px 24px;margin-bottom:16px;text-align:center;color:var(--muted);font-size:13px">
@@ -10403,7 +10419,7 @@ function _renderQueue(){
         <div style="font-size:11px;color:var(--muted)">⏳ Waiting</div>
       </div>
       <div class="card" style="border-color:var(--blue);padding:12px;text-align:center">
-        <div style="font-size:24px;font-weight:800;color:var(--blue)">${serving?1:0}</div>
+        <div style="font-size:24px;font-weight:800;color:var(--blue)">${servingList.length}</div>
         <div style="font-size:11px;color:var(--muted)">🦷 In Chair</div>
       </div>
       <div class="card" style="border-color:var(--green);padding:12px;text-align:center">
@@ -10470,12 +10486,12 @@ function _renderQueue(){
     ${statsBar}
     ${nowServing}
     <div class="table-wrap"><div class="table-scroll">
-      <table style="width:100%">
+      <table class="q-table" style="width:100%">
         <thead><tr>
           <th style="text-align:center;width:50px">#</th>
           <th>Patient</th>
-          <th style="text-align:center">Time</th>
-          <th style="text-align:center">Status</th>
+          <th class="q-time" style="text-align:center">Time</th>
+          <th class="q-status" style="text-align:center">Status</th>
           <th style="text-align:center">Actions</th>
         </tr></thead>
         <tbody>${queueRows}</tbody>
@@ -10692,9 +10708,13 @@ function _clearQueuePtSel(){
 function _setQueueStatus(idx, newStatus){
   const queue = _loadQueue();
   if(!queue[idx]) return;
-  // Only one In Chair at a time
-  if(newStatus==='In Chair' && queue.some(q=>q.status==='In Chair')){
-    toast('⚠ A patient is already in the chair!'); return;
+  // v75.2: several chairs can run at once — only block a dentist who already has someone in the chair
+  if(newStatus==='In Chair'){
+    const _dr = d => String(d||'').replace(/^dr\.?\s*/i,'').trim().toLowerCase();
+    const me = _dr(queue[idx].dentist);
+    if(me && me!=='—' && queue.some((q,j)=>j!==idx && q.status==='In Chair' && _dr(q.dentist)===me)){
+      toast('⚠ Dr. '+String(queue[idx].dentist).replace(/^dr\.?\s*/i,'')+' already has a patient in the chair'); return;
+    }
   }
   queue[idx].status = newStatus;
   if(newStatus==='Done'||newStatus==='No-show') queue[idx].finishedAt = Date.now();
@@ -10711,8 +10731,13 @@ function _setQueueStatus(idx, newStatus){
   toast(msgs[newStatus]||'Updated');
 }
 
-function _removeFromQueue(idx){
+// v75.2: "Dr. Cruz" / "Cruz" → "Dr. Cruz"; blank → "No dentist yet"
+function _drLabel(d){ const n=String(d||'').replace(/^dr\.?\s*/i,'').trim(); return (!n||n==='—') ? 'No dentist yet' : 'Dr. '+_esc(n); }
+async function _removeFromQueue(idx){
   const queue = _loadQueue();
+  if(!queue[idx]) return;
+  // v75.1: confirm first; the patient record and appointment are kept
+  if(!(await _confirm(`Remove ${queue[idx].patientName||'this patient'} from today's queue?\n\nTheir patient record and appointment are kept.`))) return;
   queue.splice(idx,1);
   _saveQueue(queue);
   _renderQueue();
