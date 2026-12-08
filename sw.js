@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v72.0'; // v72.0: audit fixes (XSS escaping, net balances, booking + inventory validation)
+const CACHE_VER = 'dental-city-clinic-v73.0'; // v73.0: wipe patient data on logout, random QR card links
 const urlsToCache = [
   './',
   './index.html',

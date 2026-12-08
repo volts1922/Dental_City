@@ -752,7 +752,7 @@ async function _showPatientCardPage(pid){
     const r = await fetch(_EF_BASE + '/public-card', {
       method:'POST',
       headers:{ 'apikey':_SB_API_KEY, 'Authorization':'Bearer '+_SB_API_KEY, 'Content-Type':'application/json' },
-      body: JSON.stringify({ pid })
+      body: JSON.stringify({ token: pid })   // v73: ?card= now holds the random card token
     });
     const data = await r.json();
     const p    = data && data.patient ? data.patient : null;
@@ -2268,7 +2268,10 @@ function showPwStrength(inputId, previewId){
 async function doLogout(silent=false){
   _stopGlobalChatListener();
   if(!silent && !(await _confirm('Are you sure you want to logout?'))) return;
+  // v73: warn before wiping if recent saves may not have reached the cloud
+  if(!silent && _syncFailCount>0 && !(await _confirm('⚠️ Some recent changes may not have reached the cloud yet (connection problem).\n\nLog out anyway? Unsynced changes on this device will be lost.'))) return;
   _clearIdleTimer();
+  _wipeLocalPatientData();
   currentUser   = null;
   currentRole   = null;
   _appUnlocked  = false;
@@ -2284,6 +2287,21 @@ async function doLogout(silent=false){
   
 document.getElementById('loginUser').focus();
   if(silent) toast('🔒 Session expired. Please log in again.');
+}
+
+// v73: patient records must not stay on a shared PC after logout. These tables are
+// re-downloaded from Supabase at the next login (syncFromCloud). Device-only items
+// (photos, dental charts, x-rays, today's queue) are kept: they are not in the cloud.
+function _wipeLocalPatientData(){
+  ['patients','appointments','treatments','billing','inventory','philhealth_claims'].forEach(t=>{
+    const k='dc_default_'+t;
+    try{ localStorage.removeItem(k); }catch(e){}
+    try{ if(typeof _mem!=='undefined') delete _mem[k]; }catch(e){}
+  });
+  try{ localStorage.removeItem(_AUTO_BACKUP_KEY); }catch(e){}   // local snapshots of the same records
+  try{ localStorage.removeItem('dc_philhealth_claims'); }catch(e){}
+  try{ (document.getElementById('main')||{}).innerHTML=''; }catch(e){}
+  try{ closeModal(); }catch(e){}
 }
 
 function changePassword(){
@@ -9018,6 +9036,18 @@ ${allergyBlock}
   return html;
 }
 
+// v73: random per-patient token for the public phone card (patients.card_token, set by the database)
+async function _cardToken(pid){
+  const pts = load(KEYS.patients);
+  if(pts[pid] && pts[pid].card_token) return pts[pid].card_token;
+  try{
+    const rows = await _sbFetch('patients?id=eq.'+encodeURIComponent(pid)+'&select=id,card_token');
+    const tok = Array.isArray(rows) && rows[0] ? rows[0].card_token : '';
+    if(tok){ const p2 = load(KEYS.patients); if(p2[pid]){ p2[pid].card_token = tok; DB.set(KEYS.patients, p2); } }
+    return tok || null;
+  }catch(e){ return null; }
+}
+
 async function renderPhoneQR(id){
   const el = document.getElementById('qrdiv_'+id);
   if(!el || !window._qrData) return;
@@ -9032,7 +9062,10 @@ async function renderPhoneQR(id){
   // Build the URL that the QR will point to
   // When scanned from any phone — opens the patient card page directly
   const base    = window.location.href.split('?')[0];
-  const cardUrl = base + '?card=' + encodeURIComponent(pid);
+  // v73: the public link carries a long random card token, never the guessable patient ID
+  const _tok = await _cardToken(pid);
+  if(!_tok){ el.innerHTML = '<div style="padding:14px;color:var(--red);font-size:12px;text-align:center">⚠️ Card link not ready — tap ☁️ Sync &amp; Refresh, then try again.</div>'; return; }
+  const cardUrl = base + '?card=' + encodeURIComponent(_tok);
 
   // Store for open on this device button
   window._lastPhoneCardHtml = _buildMiniCard(p, pid, lastVisit, nextApt);
@@ -9083,10 +9116,12 @@ function openPhoneCard(){
   _openPrint(window._lastPhoneCardHtml);
 }
 
-function sharePhoneCard(pid){
-  // Generate a local link — works when hosted on Hostinger
+async function sharePhoneCard(pid){
+  // v73: link uses the patient's random card token, not the guessable patient ID
   const base = window.location.href.split('?')[0];
-  const url  = base + '?card=' + encodeURIComponent(pid);
+  const _tok = await _cardToken(pid);
+  if(!_tok){ toast('⚠️ Card link not ready — tap ☁️ Sync & Refresh, then try again.'); return; }
+  const url  = base + '?card=' + encodeURIComponent(_tok);
   try{
     navigator.clipboard.writeText(url).then(()=>{
       toast('🔗 Link copied! Share this URL for phone access.');
