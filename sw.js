@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v71.0'; // v71.0: link returning patients from another branch
+const CACHE_VER = 'dental-city-clinic-v72.0'; // v72.0: audit fixes (XSS escaping, net balances, booking + inventory validation)
 const urlsToCache = [
   './',
   './index.html',

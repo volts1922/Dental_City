@@ -2295,7 +2295,7 @@ function changePassword(){
   openModal('🔑 Change Password',`
     <div class="form-group"><label class="form-label">Account</label>
       <select class="form-control" id="f_cp_user">
-        ${editable.map(u=>`<option value="${u}">${accounts[u]?.name||u} (${u})</option>`).join('')}
+        ${editable.map(u=>`<option value="${_esc(u)}">${_esc(accounts[u]?.name||u)} (${_esc(u)})</option>`).join('')}
       </select></div>
     <div class="form-group">
       <label class="form-label">New Password * (min. 8 characters)</label>
@@ -3452,7 +3452,7 @@ function formRow(label, key, val='', type='text', opts=null){
   if(opts){
     return `<div class="form-group"><label class="form-label">${label}</label>
     <select class="form-control" id="f_${key}">
-      ${opts.map(o=>`<option${o===val?' selected':''}>${o}</option>`).join('')}
+      ${opts.map(o=>`<option${o===val?' selected':''}>${_esc(o)}</option>`).join('')}
     </select></div>`;
   }
   // Date/time inputs: use larger padding for easier tapping
@@ -3591,7 +3591,7 @@ function _dashSearchPatients(q){
       </div>
       <div style="flex:1;min-width:0">
         <div style="font-weight:700;font-size:13px;color:var(--navy)">${_esc(p.name||'—')}
-          <span style="font-size:10px;color:#fff;background:${bColor};padding:1px 8px;border-radius:10px;margin-left:6px">${branch}</span>
+          <span style="font-size:10px;color:#fff;background:${bColor};padding:1px 8px;border-radius:10px;margin-left:6px">${_esc(branch)}</span>
         </div>
         <div style="font-size:11px;color:var(--muted);margin-top:1px">${_esc(p.contact||'')} ${p.age?'· '+p.age+' yrs':''}</div>
         <div style="font-size:11px;color:var(--blue);margin-top:1px">${lastInfo}</div>
@@ -3685,7 +3685,7 @@ function showDashboard(){
       const isDone = a.status==='Completed'||a.status==='Cancelled'||a.status==='No-show';
       return `<tr>
         <td>${id}</td>
-        <td><b onclick="showPatientHistory('${a.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${pname}</b>${branchBadge(branch)}</td>
+        <td><b onclick="showPatientHistory('${a.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${_esc(pname)}</b>${branchBadge(branch)}</td>
         <td>${cleanTime(a.time)||'—'}</td>
         <td>${_esc(a.type||'—')}</td>
         <td>${_esc(a.dentist||'—')}</td>
@@ -3774,7 +3774,7 @@ function showDashboard(){
     <div style="background:#FEF2F2;border:1.5px solid var(--red);border-radius:var(--radius);padding:16px 20px;margin-top:20px">
       <div style="font-family:var(--font-serif);font-size:16px;color:var(--red);margin-bottom:10px">⚠️ Items Expiring Within 30 Days</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px">
-        ${expiringItems.map(i=>`<span style="background:#fff;border:1px solid var(--red);color:var(--red);padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">${i.name} — ${i.expiry}</span>`).join('')}
+        ${expiringItems.map(i=>`<span style="background:#fff;border:1px solid var(--red);color:var(--red);padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">${_esc(i.name)} — ${i.expiry}</span>`).join('')}
       </div>
       <button class="btn btn-danger btn-sm" style="margin-top:12px" onclick="navigate('Inventory','showInventory')">📦 View Inventory →</button>
     </div>` : ''}`;
@@ -4289,6 +4289,9 @@ function _scheduleApptFor(patientId, procedureType, prefDate, prefTime){
     const aptData = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:fval('status'),notes:fval('notes'),
       branch: _saveBranch() || (pts[patientId] && pts[patientId].branch) || 'Main Branch'};
+    // v72: same checks as addApt()
+    const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
+    if(_apptConflict(apts, aptData, null)){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
     apts[aid] = aptData;
     save(KEYS.appointments, apts, aid);
     closeModal();
@@ -5024,7 +5027,7 @@ function showAppointments(filters={}){
     const isToday = cleanDate(a.date)===td;
     return `<tr${isToday?' style="background:#FFFBEB"':''}>
       <td>${id}</td>
-      <td><b onclick="showPatientHistory('${a.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${pname}</b></td>
+      <td><b onclick="showPatientHistory('${a.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${_esc(pname)}</b></td>
       <td>${branchBadge(branch)||'<span style="color:var(--muted)">—</span>'}</td>
       <td>${isToday?`<b style="color:var(--green)">${cleanDate(a.date)} 📅</b>`:cleanDate(a.date)||'—'}</td>
       <td>${cleanTime(a.time)||'—'}</td>
@@ -5063,13 +5066,13 @@ function showAppointments(filters={}){
         ${canSeeAllBranches() ? `<select id="aptBranch" onchange="showAppointments()"
           style="padding:5px 8px;border:1.5px solid var(--border);border-radius:7px;font-size:12px">
           <option value="All"${fBranch==='All'?' selected':''}>All Branches</option>
-          ${branches.map(b=>`<option${b===fBranch?' selected':''}>${b}</option>`).join('')}
+          ${branches.map(b=>`<option${b===fBranch?' selected':''}>${_esc(b)}</option>`).join('')}
         </select>` : ''}
 
         <select id="aptType" onchange="showAppointments()"
           style="padding:5px 8px;border:1.5px solid var(--border);border-radius:7px;font-size:12px">
           <option value="All"${fType==='All'?' selected':''}>All Procedures</option>
-          ${types.map(t=>`<option${t===fType?' selected':''}>${t}</option>`).join('')}
+          ${types.map(t=>`<option${t===fType?' selected':''}>${_esc(t)}</option>`).join('')}
         </select>
 
         <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
@@ -5189,7 +5192,7 @@ function filterTxTable(q=''){
       const pname = p.name || t.patient_name || '—';
       const branch= _getBranch(t, p) || t.branch || p.branch || '—';
       return `<tr>
-        <td>${id}</td><td><b onclick="showPatientHistory('${t.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${pname}</b></td><td>${branchBadge(branch)||'<span style="color:var(--muted)">—</span>'}</td><td>${cleanDate(t.date)}</td>
+        <td>${id}</td><td><b onclick="showPatientHistory('${t.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${_esc(pname)}</b></td><td>${branchBadge(branch)||'<span style="color:var(--muted)">—</span>'}</td><td>${cleanDate(t.date)}</td>
         <td>${_esc(t.procedure||'—')}</td><td>${_esc(t.tooth||'—')}</td>
         <td>${_esc(t.dentist||'—')}</td><td>${fmt(t.cost)}</td>
         <td>
@@ -5421,7 +5424,7 @@ function showBilling(q=''){
       const paid   = parseFloat(b.paid||0);
       return `<tr>
         <td>${id}</td>
-        <td><b onclick="showPatientHistory('${b.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${pname}</b>${branchBadge(branch)}</td>
+        <td><b onclick="showPatientHistory('${b.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${_esc(pname)}</b>${branchBadge(branch)}</td>
         <td>${cleanDate(b.date)}</td>
         <td>${_esc(b.services||'—')}</td><td>${fmt(amt)}${b.discount_type?`<br><span style="font-size:10px;color:var(--green);font-weight:700">${b.discount_type==='senior'?'👴SC':b.discount_type==='pwd'?'♿PWD':b.hmo_provider||'HMO'} -${b.discount_pct||0}%</span>`:''}</td>
         <td>${fmt(paid)}</td><td>${fmt(_billNet(b)-paid)}</td>
@@ -5432,7 +5435,7 @@ function showBilling(q=''){
             : ''}
         </td>
         <td style="white-space:nowrap">
-          ${amt-paid > 0
+          ${_billBalance(b) > 0.005
             ? `<button class="btn btn-sm" style="background:#16A34A;color:#fff" onclick="recordPayment('${id}')">💳 Pay</button>`
             : `<button class="btn btn-sm" style="background:#D1FAE5;color:#16A34A;cursor:default">✅ Paid</button>`}
           <button class="btn btn-sm" style="background:#7C3AED;color:#fff" onclick="viewPayments('${id}')">📋 History</button>
@@ -5565,7 +5568,7 @@ function billAutoFillServices(patientId){
     .map(a => `
       <button type="button" onclick="(document.getElementById('f_services')||{}).value='${a.type.replace(/'/g,"\\'")}';document.getElementById('apt_suggestions').querySelectorAll('button').forEach(b=>b.style.background='');this.style.background='var(--blue)';this.style.color='#fff';"
         style="padding:5px 12px;border-radius:20px;border:1.5px solid var(--blue);background:var(--sky);color:var(--blue);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s">
-        ${a.type} <span style="font-size:10px;opacity:.7">${a.date||''}</span>
+        ${_esc(a.type)} <span style="font-size:10px;opacity:.7">${a.date||''}</span>
       </button>`).join('');
 
   sugg.innerHTML = '<span style="font-size:11px;color:var(--muted);width:100%;display:block;margin-bottom:4px">📋 Recent appointments — click to fill:</span>' + chips;
@@ -5911,7 +5914,7 @@ function printReceipt(id){
   <div class="divider"></div>
   <div class="row"><span>Receipt No:</span><span>${id}</span></div>
   <div class="row"><span>Date:</span><span>${b.date}</span></div>
-  <div class="row"><span>Patient:</span><span>${pname}</span></div>
+  <div class="row"><span>Patient:</span><span>${_esc(pname)}</span></div>
   <div class="divider"></div>
   <div class="bold" style="margin:4px 0">Services:</div>
   <div style="margin:3px 0 6px">${_esc(b.services||'—')}</div>
@@ -6092,7 +6095,7 @@ function showInventory(){
     }
 
     return `<tr style="${rowStyle}">
-      <td>${id}</td><td><b>${_esc(item.name)}</b></td><td>${item.category||'—'}</td>
+      <td>${id}</td><td><b>${_esc(item.name)}</b></td><td>${_esc(item.category||'—')}</td>
       <td>${qty}</td><td>${_esc(item.unit||'pcs')}</td><td>${reorder}</td>
       <td>${fmt(item.unit_cost)}</td><td>${_esc(item.supplier||'—')}</td>
       <td>${expiryDisplay}</td>
@@ -6136,6 +6139,7 @@ function itemForm(d={}){
 function addItem(){
   openModal('Add Inventory Item', itemForm(), ()=>{
     if(!fval('name')){ toast('Item name required'); return; }
+    if(['quantity','reorder','unit_cost'].some(k=>fval(k)!=='' && (isNaN(parseFloat(fval(k))) || parseFloat(fval(k))<0))){ toast('Quantity, reorder level and unit cost must be 0 or more'); return; } // v72
     const inv = load(KEYS.inventory);
     const id  = nextId(inv,'I');
     inv[id] = {category:fval('category'),name:fval('name'),quantity:fval('quantity'),
@@ -6151,6 +6155,7 @@ async function editItem(id){
   const inv = load(KEYS.inventory);
   openModal('Edit Item', itemForm(inv[id]), async ()=>{
     if(!fval('name')){ toast('Item name required'); return; }
+    if(['quantity','reorder','unit_cost'].some(k=>fval(k)!=='' && (isNaN(parseFloat(fval(k))) || parseFloat(fval(k))<0))){ toast('Quantity, reorder level and unit cost must be 0 or more'); return; } // v72
     if(!(await _checkCloudVersion('inventory', id, inv[id]))) return;
     inv[id] = {...inv[id], category:fval('category'),name:fval('name'),quantity:fval('quantity'),
       unit:fval('unit'),reorder:fval('reorder'),unit_cost:fval('unit_cost'),
@@ -7351,7 +7356,7 @@ function showReports(filterBranch=null){
     const colors= ['var(--blue)','var(--teal)','var(--green)','var(--purple)','var(--yellow)','var(--accent)'];
     return `
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-        <div style="font-size:12px;color:var(--text);min-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${name}</div>
+        <div style="font-size:12px;color:var(--text);min-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_esc(name)}</div>
         <div style="flex:1;background:var(--bg-2);border-radius:4px;height:8px">
           <div style="width:${pct}%;background:${colors[i%colors.length]};height:8px;border-radius:4px;transition:width .5s"></div>
         </div>
@@ -7364,8 +7369,8 @@ function showReports(filterBranch=null){
   Object.values(allBil).forEach(b=>{
     const br = b.branch || (allPts[b.patient_id]||{}).branch || 'Unassigned';
     if(!branchRevMap[br]) branchRevMap[br] = { collected:0, billed:0, patients:0 };
-    branchRevMap[br].collected += parseFloat(b.paid||0);
-    branchRevMap[br].billed    += parseFloat(b.amount||0);
+    branchRevMap[br].collected += _billPaid(b);
+    branchRevMap[br].billed    += _billNet(b);   // v72: net of discounts
   });
   Object.values(allPts).forEach(p=>{
     const br = p.branch||'Unassigned';
@@ -7377,7 +7382,7 @@ function showReports(filterBranch=null){
     .sort((a,b)=>b[1].collected-a[1].collected)
     .map(([name,data],i)=>`
       <tr>
-        <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${branchColors[i%branchColors.length]}22;color:${branchColors[i%branchColors.length]}">${name}</span></td>
+        <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${branchColors[i%branchColors.length]}22;color:${branchColors[i%branchColors.length]}">${_esc(name)}</span></td>
         <td style="font-weight:700;color:var(--blue)">${data.patients}</td>
         <td style="font-weight:700;color:var(--text)">${fmt(data.billed)}</td>
         <td style="font-weight:700;color:var(--green)">${fmt(data.collected)}</td>
@@ -7402,7 +7407,7 @@ function showReports(filterBranch=null){
     const medals = ['🥇','🥈','🥉'];
     return `<div style="display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)">
       <div style="font-size:18px;width:28px;text-align:center">${medals[i]||`<span style="font-size:13px;color:var(--muted);font-weight:700">${i+1}</span>`}</div>
-      <div style="flex:1;font-size:13px;font-weight:600">${name}</div>
+      <div style="flex:1;font-size:13px;font-weight:600">${_esc(name)}</div>
       <div style="font-size:12px;color:var(--muted)">${d.count}x</div>
       <div style="font-size:13px;font-weight:700;color:var(--green)">${fmt(d.revenue)}</div>
     </div>`;
@@ -7748,7 +7753,7 @@ function exportFullReport(){
     const key  = d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
     const label= d.toLocaleDateString('en-PH',{month:'long',year:'numeric'});
     let billed=0, collected=0;
-    Object.values(bil).forEach(b=>{ if(cleanDate(b.date).startsWith(key)){ billed+=parseFloat(b.amount||0); collected+=parseFloat(b.paid||0); }});
+    Object.values(bil).forEach(b=>{ if(cleanDate(b.date).startsWith(key)){ billed+=_billNet(b); collected+=_billPaid(b); }}); // v72: net of discounts
     rows.push([label, billed.toFixed(2), collected.toFixed(2), (billed-collected).toFixed(2)]);
   }
 
@@ -7875,7 +7880,7 @@ function _renderMultiBranch({ pts, apts, bil }){
     return `
       <div onclick="filterBranchTab('${name.replace(/'/g,"\\'")}')" style="background:#fff;border-radius:12px;padding:18px;box-shadow:var(--shadow);border-top:4px solid ${color};cursor:pointer;transition:all .2s" onmouseover="this.style.transform='translateY(-3px)';this.style.boxShadow='0 8px 24px rgba(0,0,0,0.15)'" onmouseout="this.style.transform='none';this.style.boxShadow='var(--shadow)'">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-          <div style="font-weight:700;font-size:15px;color:var(--navy)">${name}</div>
+          <div style="font-weight:700;font-size:15px;color:var(--navy)">${_esc(name)}</div>
           <span style="font-size:10px;background:${color}22;color:${color};padding:2px 8px;border-radius:10px;font-weight:600">View →</span>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px">
@@ -8005,7 +8010,7 @@ function showBranchTab(tab, btn){
     const rows = branchList.flatMap(([bname,b], i)=>{
       const color = branchColor[Object.keys(branchMap).indexOf(bname) % branchColor.length];
       return Object.entries(b.patients).map(([pid,p])=>`<tr>
-        <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${color}22;color:${color}">${bname}</span></td>
+        <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${color}22;color:${color}">${_esc(bname)}</span></td>
         <td>${pid}</td><td><b onclick="showPatientHistory('${pid}')" style="cursor:pointer;color:var(--blue)">${_esc(p.name||'—')}</b></td>
         <td>${_esc(p.age||'—')}</td><td>${_esc(p.gender||'—')}</td>
         <td>${_esc(p.contact||'—')}</td>
@@ -8025,8 +8030,8 @@ function showBranchTab(tab, btn){
         .map(([aid,a])=>{
           const pname = pName(a, pts);
           return `<tr>
-            <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${color}22;color:${color}">${bname}</span></td>
-            <td>${aid}</td><td><b onclick="showPatientHistory('${a.patient_id}')" style="cursor:pointer;color:var(--blue)">${pname}</b></td>
+            <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${color}22;color:${color}">${_esc(bname)}</span></td>
+            <td>${aid}</td><td><b onclick="showPatientHistory('${a.patient_id}')" style="cursor:pointer;color:var(--blue)">${_esc(pname)}</b></td>
             <td>${a.date||'—'}</td><td>${a.time||'—'}</td>
             <td>${_esc(a.type||'—')}</td><td>${badgeHtml(a.status||'Scheduled')}</td>
           </tr>`;
@@ -8046,12 +8051,12 @@ function showBranchTab(tab, btn){
         .sort((a,c)=>(c[1].date||'').localeCompare(a[1].date||''))
         .map(([bid,bill])=>{
           const pname = pName(bill, pts);
-          const amt  = parseFloat(bill.amount||0);
-          const paid = parseFloat(bill.paid||0);
+          const amt  = _billNet(bill);   // v72: net of discounts
+          const paid = _billPaid(bill);
           grandTotal += amt; grandPaid += paid;
           return `<tr>
-            <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${color}22;color:${color}">${bname}</span></td>
-            <td>${bid}</td><td><b onclick="showPatientHistory('${bill.patient_id}')" style="cursor:pointer;color:var(--blue)">${pname}</b></td>
+            <td><span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;background:${color}22;color:${color}">${_esc(bname)}</span></td>
+            <td>${bid}</td><td><b onclick="showPatientHistory('${bill.patient_id}')" style="cursor:pointer;color:var(--blue)">${_esc(pname)}</b></td>
             <td>${bill.date||'—'}</td><td>${_esc(bill.services||'—')}</td>
             <td>${fmt(amt)}</td><td>${fmt(paid)}</td>
             <td>${badgeHtml(bill.status||'Unpaid')}</td>
@@ -8216,7 +8221,7 @@ function showBranchOverview(){
     .map(([id,a])=>{
       const pname = pName(a, pts);
       return `<tr>
-        <td><b>${pname}</b></td>
+        <td><b>${_esc(pname)}</b></td>
         <td>${cleanDate(a.date)}</td>
         <td>${cleanTime(a.time)||'—'}</td>
         <td>${_esc(a.type||'—')}</td>
@@ -8233,7 +8238,7 @@ function showBranchOverview(){
       const amt   = _billNet(b);
       const paid  = parseFloat(b.paid||0);
       return `<tr>
-        <td><b>${pname}</b></td>
+        <td><b>${_esc(pname)}</b></td>
         <td>${cleanDate(b.date)}</td>
         <td>${_esc(b.services||'—')}</td>
         <td style="color:var(--blue);font-weight:600">${fmt(amt)}</td>
@@ -8251,7 +8256,7 @@ function showBranchOverview(){
     <!-- Branch Header -->
     <div style="background:linear-gradient(135deg,var(--navy),var(--navy-2));border-radius:14px;padding:20px 24px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
       <div>
-        <div style="font-family:var(--font-serif);font-size:22px;color:#fff">📈 ${bname}</div>
+        <div style="font-family:var(--font-serif);font-size:22px;color:#fff">📈 ${_esc(bname)}</div>
         <div style="font-size:12px;color:rgba(255,255,255,0.5);margin-top:3px">Branch Performance Overview</div>
       </div>
       <div style="text-align:right">
@@ -8344,7 +8349,7 @@ function printPatientQR(id, name){
   if(!src){toast('QR not ready yet. Please wait a moment.');return;}
   const autoClose=_isIOS?'':`<script>window.onload=function(){window.print();window.close();}<\/script>`;
   const printBtn=_isIOS?`<br><button onclick="window.print()" style="background:#0B3D6E;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-size:14px;cursor:pointer;margin-top:12px">🖨 Print</button>`:'';
-  _openPrint(`<!DOCTYPE html><html><head><style>body{font-family:Arial,sans-serif;text-align:center;padding:30px;}img{width:200px;height:200px;}.card{border:2px solid #0B3D6E;border-radius:12px;padding:24px;display:inline-block;}h2{color:#0B3D6E;margin:10px 0 4px;}p{color:#666;font-size:13px;margin:2px}@media print{@page{size:A6;margin:5mm;}}</style></head><body><div class="card"><div style="font-size:28px">🦷</div><img src="${src}"><h2>${name}</h2><p>Patient ID: ${id}</p><p style="font-size:11px;color:#999;margin-top:6px">Dental City Premier</p></div>${printBtn}${autoClose}</body></html>`);
+  _openPrint(`<!DOCTYPE html><html><head><style>body{font-family:Arial,sans-serif;text-align:center;padding:30px;}img{width:200px;height:200px;}.card{border:2px solid #0B3D6E;border-radius:12px;padding:24px;display:inline-block;}h2{color:#0B3D6E;margin:10px 0 4px;}p{color:#666;font-size:13px;margin:2px}@media print{@page{size:A6;margin:5mm;}}</style></head><body><div class="card"><div style="font-size:28px">🦷</div><img src="${src}"><h2>${_esc(name)}</h2><p>Patient ID: ${id}</p><p style="font-size:11px;color:#999;margin-top:6px">Dental City Premier</p></div>${printBtn}${autoClose}</body></html>`);
 }
 
 function downloadPatientQR(id, name){
@@ -8383,8 +8388,8 @@ function showPatientHistory(pid){
     .filter(([,b])=>b.patient_id===pid)
     .sort((a,b)=>cleanDate(b[1].date).localeCompare(cleanDate(a[1].date)));
 
-  const totalBilled  = patBil.reduce((s,[,b])=>s+parseFloat(b.amount||0),0);
-  const totalPaid    = patBil.reduce((s,[,b])=>s+(b.status==='Paid'?parseFloat(b.amount||0):parseFloat(b.paid||0)),0);
+  const totalBilled  = patBil.reduce((s,[,b])=>s+_billNet(b),0);   // v72: net of discounts
+  const totalPaid    = patBil.reduce((s,[,b])=>s+_billPaid(b),0);
   const totalUnpaid  = totalBilled - totalPaid;
   const lastVisit    = patApts.length ? cleanDate(patApts[0][1].date) : '—';
   const nextApt      = patApts.find(([,a])=>a.date>=today()&&a.status==='Scheduled');
@@ -8405,7 +8410,7 @@ function showPatientHistory(pid){
   const txRows = patTxs.length ? patTxs.map(([id,t])=>`
     <tr>
       <td>${cleanDate(t.date)}</td>
-      <td><b>${t.procedure||'—'}</b></td>
+      <td><b>${_esc(t.procedure||'—')}</b></td>
       <td>${t.tooth||'—'}</td>
       <td>${_esc(t.dentist||'—')}</td>
       <td>${fmt(t.cost)}</td>
@@ -8733,8 +8738,8 @@ function printPatientHistory(pid){
     .sort((a,b)=>cleanDate(b[1].date).localeCompare(cleanDate(a[1].date)));
   const patBil  = Object.entries(bil).filter(([,b])=>b.patient_id===pid)
     .sort((a,b)=>cleanDate(b[1].date).localeCompare(cleanDate(a[1].date)));
-  const totalBilled = patBil.reduce((s,[,b])=>s+parseFloat(b.amount||0),0);
-  const totalPaid   = patBil.reduce((s,[,b])=>s+(b.status==='Paid'?parseFloat(b.amount||0):parseFloat(b.paid||0)),0);
+  const totalBilled = patBil.reduce((s,[,b])=>s+_billNet(b),0);   // v72: net of discounts
+  const totalPaid   = patBil.reduce((s,[,b])=>s+_billPaid(b),0);
   const totalBal    = totalBilled - totalPaid;
 
   // Payment method badge color
@@ -8815,7 +8820,7 @@ function printPatientHistory(pid){
   <h2>🦷 Treatments (${patTxs.length})</h2>
   <table><thead><tr><th>Date</th><th>Procedure</th><th>Tooth</th><th>Dentist</th><th>Cost</th><th>Notes</th></tr></thead>
   <tbody>${patTxs.map(([,t])=>`<tr>
-    <td>${cleanDate(t.date)}</td><td><b>${t.procedure||'—'}</b></td>
+    <td>${cleanDate(t.date)}</td><td><b>${_esc(t.procedure||'—')}</b></td>
     <td>${t.tooth||'—'}</td><td>${_esc(t.dentist||'—')}</td>
     <td>${fmt(t.cost)}</td><td style="color:#64748B">${_esc(t.notes||'—')}</td></tr>`).join('')
     ||'<tr><td colspan="6" style="color:#94A3B8;text-align:center;padding:8px">No treatments</td></tr>'}
@@ -8825,7 +8830,7 @@ function printPatientHistory(pid){
   <h2>💰 Billing & Payments (${patBil.length})</h2>
   <table><thead><tr><th>Date</th><th>Services</th><th>Amount</th><th>Paid</th><th>Balance</th><th>Method</th><th>Status</th></tr></thead>
   <tbody>${patBil.map(([,b])=>{
-    const amt=parseFloat(b.amount||0), pd=parseFloat(b.paid||0);
+    const amt=_billNet(b), pd=_billPaid(b); // v72: net of discounts
     // Show all payment methods used (installments)
     const methods = [...new Set((b.payments||[]).map(p=>p.method).filter(Boolean))];
     const methodStr = methods.length ? methods.map(payBadge).join(' ') : payBadge(b.payment_method||'Cash');
@@ -9098,7 +9103,7 @@ function printQR(id,name){
   if(!src){toast('QR not ready yet — please wait a moment');return;}
   const ac=_isIOS?'':`<script>window.onload=function(){window.print();window.close();}<\/script>`;
   const pb=_isIOS?`<br><button onclick="window.print()" style="background:#0B3D6E;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-size:14px;cursor:pointer;margin-top:12px">🖨 Print</button>`:'';
-  _openPrint(`<!DOCTYPE html><html><head><style>body{font-family:Arial,sans-serif;text-align:center;padding:24px}.card{border:2px solid #0B3D6E;border-radius:12px;padding:20px;display:inline-block}h2{color:#0B3D6E;margin:8px 0 2px}p{color:#666;font-size:12px;margin:2px}@media print{@page{size:A6;margin:4mm}}</style></head><body><div class="card"><div style="font-size:24px">🦷</div><img src="${src}" style="width:180px;height:180px" crossorigin="anonymous"><h2>${name}</h2><p>ID: ${id}</p><p style="font-size:10px;color:#999;margin-top:6px">Dental City Premier</p></div>${pb}${ac}</body></html>`);
+  _openPrint(`<!DOCTYPE html><html><head><style>body{font-family:Arial,sans-serif;text-align:center;padding:24px}.card{border:2px solid #0B3D6E;border-radius:12px;padding:20px;display:inline-block}h2{color:#0B3D6E;margin:8px 0 2px}p{color:#666;font-size:12px;margin:2px}@media print{@page{size:A6;margin:4mm}}</style></head><body><div class="card"><div style="font-size:24px">🦷</div><img src="${src}" style="width:180px;height:180px" crossorigin="anonymous"><h2>${_esc(name)}</h2><p>ID: ${id}</p><p style="font-size:10px;color:#999;margin-top:6px">Dental City Premier</p></div>${pb}${ac}</body></html>`);
 }
 
 function dlQR(id,name){
@@ -9266,7 +9271,7 @@ function handleScan(text){
   const patBills=Object.values(bil).filter(b=>b.patient_id===id).sort((a,b)=>b.date.localeCompare(a.date));
   const totalBilled=patBills.reduce((s,b)=>s+_billNet(b),0);
   const totalPaid=patBills.reduce((s,b)=>s+_billPaid(b),0);
-  const unpaidBills=patBills.filter(b=>b.status==='Unpaid'||b.status==='Partial');
+  const unpaidBills=patBills.filter(b=>_billBalance(b)>0.005); // v72
   const patTxs=Object.values(txs).filter(t=>t.patient_id===id).sort((a,b)=>b.date.localeCompare(a.date));
   const lastApt=patApts[0];
   const now=new Date();
@@ -9276,7 +9281,7 @@ function handleScan(text){
   const txList=patTxs.slice(0,10).map(t=>`${t.date}: ${t.procedure||'—'}${t.tooth?' (Tooth '+t.tooth+')':''} - ₱${parseFloat(t.cost||0).toFixed(2)}`).join(' | ');
 
   // All unpaid bills as string
-  const unpaidList=unpaidBills.map(b=>`${b.date}: ${b.services||'—'} ₱${parseFloat(b.amount||0).toFixed(2)} (${b.status})`).join(' | ');
+  const unpaidList=unpaidBills.map(b=>`${b.date}: ${b.services||'—'} ₱${_billBalance(b).toFixed(2)} due (${_billStatus(b)})`).join(' | ');
 
   const record={
     id, scanTime, scanDate:today(),
@@ -9488,8 +9493,8 @@ function printPatientCard(id){
 
   // Billing summary
   const patBills   = Object.values(bil).filter(_matchPt);
-  const totalBilled= patBills.reduce((s,b)=>s+parseFloat(b.amount||0),0);
-  const totalPaid  = patBills.filter(b=>b.status==='Paid').reduce((s,b)=>s+parseFloat(b.amount||0),0);
+  const totalBilled= patBills.reduce((s,b)=>s+_billNet(b),0);   // v72: net + partial payments
+  const totalPaid  = patBills.reduce((s,b)=>s+_billPaid(b),0);
   const balance    = totalBilled - totalPaid;
 
   // Last 5 treatments
@@ -9507,7 +9512,7 @@ function printPatientCard(id){
   const txRows = patTxs.length
     ? patTxs.map(t=>`<tr>
         <td>${t.date}</td>
-        <td>${t.procedure||'—'}</td>
+        <td>${_esc(t.procedure||'—')}</td>
         <td>${t.tooth||'—'}</td>
         <td>${_esc(t.dentist||'—')}</td>
         <td>₱${parseFloat(t.cost||0).toLocaleString('en-PH',{minimumFractionDigits:2})}</td>
@@ -9574,7 +9579,7 @@ function printPatientCard(id){
     <div class="section-title">Patient Information</div>
     <div class="info-grid">
       <div class="info-item"><div class="label">Address</div><div class="value">${_esc(p.address||'—')}</div></div>
-      <div class="info-item"><div class="label">Medical History</div><div class="value">${p.medical_history||'None'}</div></div>
+      <div class="info-item"><div class="label">Medical History</div><div class="value">${_esc(p.medical_history||'None')}</div></div>
       <div class="info-item"><div class="label">Allergies</div><div class="value ${p.allergies?'allergy':''}">${_esc(p.allergies||'None')}</div></div>
     </div>
   </div>
@@ -9910,7 +9915,7 @@ function _renderCalendar(){
       <select id="calDentistFilter" onchange="_renderCalendar()"
         style="padding:7px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;outline:none;font-weight:600;color:var(--navy)">
         <option value="">All Dentists</option>
-        ${dentists.map(d=>`<option value="${d}"${d===selDentist?' selected':''}>${d}</option>`).join('')}
+        ${dentists.map(d=>`<option value="${_esc(d)}"${d===selDentist?' selected':''}>${_esc(d)}</option>`).join('')}
       </select>
       <select id="calViewMode" onchange="_renderCalendar()"
         style="padding:7px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;outline:none;color:var(--navy)">
@@ -9969,8 +9974,8 @@ function _renderCalendar(){
           transition:transform .12s,box-shadow .12s;font-size:11px;line-height:1.4"
           onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 2px 8px rgba(0,0,0,0.12)'"
           onmouseout="this.style.transform='';this.style.boxShadow=''">
-          <div style="font-weight:700;color:${col.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_aptName(a)}</div>
-          <div style="color:${col.text};opacity:.85;font-size:10px;margin-top:1px">&#128336; ${a.time||'—'} &middot; ${a.type||'—'}</div>
+          <div style="font-weight:700;color:${col.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_esc(_aptName(a))}</div>
+          <div style="color:${col.text};opacity:.85;font-size:10px;margin-top:1px">&#128336; ${a.time||'—'} &middot; ${_esc(a.type||'—')}</div>
           ${!selDentist&&a.dentist?`<div style="color:${col.text};opacity:.65;font-size:10px">&#129489;&#8205;&#9877;&#65039; ${_esc(a.dentist)}</div>`:''}
         </div>`;
       }).join('') : `<div style="text-align:center;padding:16px 4px;color:var(--muted);font-size:13px">&mdash;</div>`;
@@ -10081,7 +10086,7 @@ function _renderCalendar(){
             font-size:10px;font-weight:600;color:${col2.text};
             white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
             onmouseover="this.style.opacity='.8'" onmouseout="this.style.opacity='1'">
-            ${a.time||''} ${_aptName(a)}
+            ${a.time||''} ${_esc(_aptName(a))}
           </div>`;
         }).join('');
         const moreTag = dayApts.length > maxShow
@@ -10166,8 +10171,8 @@ function _renderCalendar(){
         <div style="font-size:14px;font-weight:800;color:var(--navy)">${a.time||'—'}</div>
       </div>
       <div style="flex:1">
-        <div style="font-weight:700;font-size:14px;color:var(--navy)">${_aptName(a)}</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:2px">${a.type||'—'}${a.dentist?' &middot; &#129489;&#8205;&#9877;&#65039; '+_esc(a.dentist):''}</div>
+        <div style="font-weight:700;font-size:14px;color:var(--navy)">${_esc(_aptName(a))}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px">${_esc(a.type||'—')}${a.dentist?' &middot; &#129489;&#8205;&#9877;&#65039; '+_esc(a.dentist):''}</div>
       </div>
       <span style="background:${col.bg};color:${col.text};padding:3px 10px;border-radius:20px;font-size:11px;font-weight:700;white-space:nowrap">${a.status||'Scheduled'}</span>
     </div>`;
@@ -10355,12 +10360,12 @@ function _renderQueue(){
             background:var(--bg);border:1.5px solid var(--border);border-radius:10px;padding:10px 14px">
             <div>
               <span style="font-weight:700;color:var(--navy)">${_esc(a.patient_name||'—')}</span>
-              <span style="font-size:12px;color:var(--muted);margin-left:8px">${a.time||'—'} · ${a.type||'—'} · Dr. ${_esc(a.dentist||'—')}</span>
+              <span style="font-size:12px;color:var(--muted);margin-left:8px">${a.time||'—'} · ${_esc(a.type||'—')} · Dr. ${_esc(a.dentist||'—')}</span>
             </div>
             ${inQueue
               ? `<span style="font-size:12px;color:var(--green);font-weight:700">✅ In Queue</span>`
               : `<button class="btn btn-primary btn-sm" style="font-size:12px"
-                  onclick="_addToQueue('${id}','${(a.patient_name||'').replace(/'/g,"\'")}','${a.time||''}','${a.type||''}','${_esc(a.dentist||'')}')">
+                  onclick="_addToQueue('${id}','${(a.patient_name||'').replace(/'/g,"\'")}','${a.time||''}','${_esc(a.type||'')}','${_esc(a.dentist||'')}')">
                   ＋ Check In</button>`
             }
           </div>`;
@@ -10377,7 +10382,7 @@ function _renderQueue(){
         ${Object.values(load(KEYS.patients)||{}).reduce((branches,p)=>{
           if(p.branch && !branches.includes(p.branch)) branches.push(p.branch);
           return branches;
-        },['Main Branch']).map(b=>`<option value="${b}"${b===_queueBranch()?' selected':''}>${b}</option>`).join('')}
+        },['Main Branch']).map(b=>`<option value="${_esc(b)}"${b===_queueBranch()?' selected':''}>${_esc(b)}</option>`).join('')}
       </select>
     </div>` : `<span style="background:var(--blue-pale);color:var(--blue);padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700">🏢 ${_queueBranch()}</span>`;
 
@@ -10835,7 +10840,7 @@ function _chatNotify(msg){
   toast.innerHTML = `
     ${logoSrc?`<img src="${logoSrc}" style="width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0" onerror="this.style.display='none'">`:'<span style="font-size:20px">💬</span>'}
     <div style="min-width:0">
-      <div style="font-size:10px;opacity:.65;margin-bottom:2px">💬 New message from <b>${name}</b></div>
+      <div style="font-size:10px;opacity:.65;margin-bottom:2px">💬 New message from <b>${_esc(name)}</b></div>
       <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px">${_esc(msg.text.length>50?msg.text.slice(0,50)+'…':msg.text)}</div>
     </div>
     <span onclick="event.stopPropagation();document.getElementById('_chatToast')?.remove()" style="margin-left:auto;opacity:.5;font-size:16px;padding:0 4px">×</span>`;
