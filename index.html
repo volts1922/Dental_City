@@ -7453,6 +7453,17 @@ function showReports(filterBranch=null){
       </div>
     </div>
 
+    <!-- v70: Interactive Trends -->
+    <div style="background:#fff;border-radius:var(--radius);padding:20px;box-shadow:var(--shadow);border:1px solid var(--border);margin-bottom:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+        <div style="font-family:var(--font-serif);font-size:16px;font-weight:500;color:var(--navy)">📊 Interactive Trends</div>
+        <div id="ixTrendCtl" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+      </div>
+      <div id="ixTrendTot" style="font-size:12px;margin-bottom:10px"></div>
+      <div id="ixTrendChart"></div>
+      <div style="font-size:11px;color:var(--muted);margin-top:6px">Tap or hover a month for details · tap a legend item to hide/show it</div>
+    </div>
+
     <div style="display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:16px">
 
       <!-- Monthly Revenue Chart -->
@@ -7570,7 +7581,93 @@ function showReports(filterBranch=null){
         <button class="btn btn-sm" style="background:var(--blue);color:#fff" onclick="printReport()">🖨 Print Report</button>
       </div>
     </div>`;
+  window._ixTrendSrc={apts,bil}; setTimeout(_ixRenderTrend,0);
 }
+
+// ── v70: Interactive charts (pure SVG — works offline, no library) ──────────
+function _ixMonths(n){ const out=[]; for(let i=n-1;i>=0;i--){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i); out.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')); } return out; }
+function _ixLbl(m){ return new Date(m+'-02').toLocaleDateString('en-PH',{month:'short',year:'2-digit'}); }
+function _ixShort(v,money){ if(!money) return String(Math.round(v)); return v>=1000000?'₱'+(v/1000000).toFixed(1)+'M':v>=1000?'₱'+(v/1000).toFixed(1)+'k':'₱'+Math.round(v); }
+function _ixChart(elId, months, series, money){
+  const el=document.getElementById(elId); if(!el) return;
+  window._ixCharts=window._ixCharts||{};
+  window._ixCharts[elId]={months,series,money};
+  const vis=series.filter(s=>!s.off);
+  const W=Math.max(el.clientWidth||600,260), H=220, pL=44, pR=8, pT=12, pB=26, ch=H-pT-pB;
+  const max=Math.max(1,...vis.flatMap(s=>s.values));
+  const gw=(W-pL-pR)/months.length, n=Math.max(vis.length,1), bw=Math.max(4,Math.min(26,(gw-6)/n));
+  const step=gw<38?2:1;
+  let g='';
+  for(let k=0;k<=3;k++){ const y=pT+ch-(ch*k/3), v=max*k/3;
+    g+=`<line x1="${pL}" x2="${W-pR}" y1="${y}" y2="${y}" stroke="#E2E8F0" stroke-dasharray="${k?'3 3':''}"/><text x="${pL-6}" y="${y+3}" text-anchor="end" font-size="10" fill="#94A3B8">${_ixShort(v,money)}</text>`; }
+  months.forEach((m,i)=>{
+    const x0=pL+i*gw, gx=x0+(gw-bw*n)/2;
+    g+=`<rect class="ix-col" data-i="${i}" x="${x0}" y="${pT}" width="${gw}" height="${ch}" fill="transparent"/>`;
+    vis.forEach((s,j)=>{ const v=s.values[i]||0, h=Math.round(v/max*ch);
+      g+=`<rect x="${gx+j*bw+1}" y="${pT+ch-h}" width="${bw-2}" height="${v?Math.max(h,2):0}" rx="3" fill="${s.color}" pointer-events="none"/>`; });
+    if(i%step===0) g+=`<text x="${x0+gw/2}" y="${H-8}" text-anchor="middle" font-size="10" fill="#64748B" pointer-events="none">${_ixLbl(m)}</text>`;
+  });
+  const legend=series.map((s,j)=>`<button onclick="_ixToggle('${elId}',${j})" style="border:1px solid var(--border);background:${s.off?'#F8FAFC':'#fff'};border-radius:20px;padding:3px 10px;font-size:11px;cursor:pointer;opacity:${s.off?0.45:1};display:inline-flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:3px;background:${s.color};display:inline-block"></span>${s.name}</button>`).join(' ');
+  el.style.position='relative';
+  el.innerHTML=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${legend}</div>
+    <svg width="${W}" height="${H}" style="display:block;touch-action:pan-y">${g}</svg>
+    <div class="ix-tip" style="display:none;position:absolute;pointer-events:none;background:#0F172A;color:#fff;font-size:12px;padding:8px 10px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.2);white-space:nowrap;z-index:5"></div>`;
+  const svg=el.querySelector('svg'), tip=el.querySelector('.ix-tip');
+  const show=(e)=>{ const t=e.target; if(!t.classList||!t.classList.contains('ix-col')){ return; }
+    const i=+t.dataset.i;
+    svg.querySelectorAll('.ix-col').forEach(c=>c.setAttribute('fill',c===t?'rgba(37,99,235,0.07)':'transparent'));
+    tip.innerHTML=`<div style="font-weight:700;margin-bottom:4px">${new Date(months[i]+'-02').toLocaleDateString('en-PH',{month:'long',year:'numeric'})}</div>`+
+      series.filter(s=>!s.off).map(s=>`<div style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:2px;background:${s.color}"></span>${s.name}: <b>${money?fmt(s.values[i]||0):(s.values[i]||0)}</b></div>`).join('');
+    tip.style.display='block';
+    const r=el.getBoundingClientRect(), cr=t.getBoundingClientRect();
+    let left=cr.left-r.left+cr.width/2-tip.offsetWidth/2;
+    left=Math.max(0,Math.min(left,el.clientWidth-tip.offsetWidth));
+    tip.style.left=left+'px'; tip.style.top=(svg.offsetTop+4)+'px';
+  };
+  svg.addEventListener('mousemove',show); svg.addEventListener('click',show);
+  svg.addEventListener('mouseleave',()=>{ tip.style.display='none'; svg.querySelectorAll('.ix-col').forEach(c=>c.setAttribute('fill','transparent')); });
+}
+function _ixToggle(elId,j){ const c=(window._ixCharts||{})[elId]; if(!c) return; c.series[j].off=!c.series[j].off; _ixChart(elId,c.months,c.series,c.money); }
+window.addEventListener('resize',()=>{ clearTimeout(window._ixRT); window._ixRT=setTimeout(()=>{ Object.entries(window._ixCharts||{}).forEach(([id,c])=>{ if(document.getElementById(id)) _ixChart(id,c.months,c.series,c.money); }); },200); });
+
+// Reports → Interactive Trends (visits or revenue, 6 or 12 months; follows the branch selected above)
+function _ixRenderTrend(){
+  const st=window._ixTrend||(window._ixTrend={mode:'visits',range:6});
+  const src=window._ixTrendSrc; if(!src||!document.getElementById('ixTrendChart')) return;
+  const months=_ixMonths(st.range), idx={}; months.forEach((m,i)=>idx[m]=i);
+  const mk=d=>(cleanDate(d)||'').substring(0,7);
+  let series, money=false;
+  if(st.mode==='visits'){
+    const c=months.map(()=>0), x=months.map(()=>0);
+    Object.values(src.apts||{}).forEach(a=>{ const i=idx[mk(a.date)]; if(i===undefined) return;
+      if(a.status==='Completed') c[i]++; else if(a.status==='Cancelled'||a.status==='No-show') x[i]++; });
+    series=[{name:'Completed visits',color:'#2563EB',values:c},{name:'Cancelled / No-show',color:'#F87171',values:x}];
+  } else {
+    money=true;
+    const b=months.map(()=>0), p=months.map(()=>0);
+    Object.values(src.bil||{}).forEach(bl=>{ const i=idx[mk(bl.date)]; if(i!==undefined) b[i]+=_billNet(bl);
+      _billCollections(bl).forEach(c=>{ const k=idx[(c.date||'').substring(0,7)]; if(k!==undefined) p[k]+=c.amount; }); });
+    series=[{name:'Billed',color:'#94A3B8',values:b},{name:'Collected',color:'#16A34A',values:p}];
+  }
+  const btn=(on,label,js)=>`<button onclick="${js}" style="border:1px solid ${on?'var(--blue)':'var(--border)'};background:${on?'var(--blue)':'#fff'};color:${on?'#fff':'var(--navy)'};border-radius:8px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer">${label}</button>`;
+  document.getElementById('ixTrendCtl').innerHTML=
+    btn(st.mode==='visits','🦷 Visits',"_ixSetTrend('mode','visits')")+btn(st.mode==='revenue','💰 Revenue',"_ixSetTrend('mode','revenue')")+
+    '<span style="width:8px"></span>'+btn(st.range===6,'6M',"_ixSetTrend('range',6)")+btn(st.range===12,'12M',"_ixSetTrend('range',12)");
+  document.getElementById('ixTrendTot').innerHTML=series.map(s=>`<b style="color:${s.color}">${money?fmt(s.values.reduce((a,v)=>a+v,0)):s.values.reduce((a,v)=>a+v,0)}</b> ${s.name}`).join(' &nbsp;·&nbsp; ')+` <span style="color:var(--muted)">— last ${st.range} months</span>`;
+  _ixChart('ixTrendChart',months,series,money);
+}
+function _ixSetTrend(k,v){ (window._ixTrend=window._ixTrend||{mode:'visits',range:6})[k]=v; _ixRenderTrend(); }
+
+// Patient History → visits per month (last 12 months)
+function _ixRenderPatient(){
+  const list=window._ixPatSrc||[]; if(!document.getElementById('ixPatChart')) return;
+  const months=_ixMonths(12), idx={}; months.forEach((m,i)=>idx[m]=i);
+  const c=months.map(()=>0), x=months.map(()=>0);
+  list.forEach(a=>{ const i=idx[(cleanDate(a.date)||'').substring(0,7)]; if(i===undefined) return;
+    if(a.status==='Completed') c[i]++; else if(a.status==='Cancelled'||a.status==='No-show') x[i]++; });
+  _ixChart('ixPatChart',months,[{name:'Completed',color:'#2563EB',values:c},{name:'Cancelled / No-show',color:'#F87171',values:x}],false);
+}
+
 
 // ── Export full report as CSV ──────────────────────────────────────────────────
 function exportFullReport(){
@@ -8333,6 +8430,12 @@ function showPatientHistory(pid){
       📅 <b>Next Appointment:</b> ${cleanDate(nextApt[1].date)} at ${cleanTime(nextApt[1].time)||'—'} — ${nextApt[1].type||'—'}
     </div>` : ''}
 
+    <!-- v70: visits chart -->
+    <div style="background:#fff;border-radius:10px;padding:12px;margin-bottom:14px;border:1px solid var(--border)">
+      <div style="font-size:13px;font-weight:700;color:var(--navy);margin-bottom:6px">📊 Visits — last 12 months</div>
+      <div id="ixPatChart"></div>
+    </div>
+
     <!-- Tabs -->
     <div style="display:flex;gap:6px;margin-bottom:10px;border-bottom:2px solid var(--border);padding-bottom:8px;flex-wrap:wrap">
       <button onclick="histTab(this,'hTab1')" id="hTabBtn1" class="btn btn-primary btn-sm">📅 Appointments (${patApts.length})</button>
@@ -8396,6 +8499,7 @@ function showPatientHistory(pid){
   openModal(`Patient History — ${p.name||pid}`, html, null, '✕ Close');
   // Store pid for print
   window._histPid = pid;
+  window._ixPatSrc = patApts.map(([,a])=>a); setTimeout(_ixRenderPatient,60);
 }
 
 function histTab(btn, tabId){

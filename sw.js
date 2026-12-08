@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v69.9'; // v69.9: Total Visits counts Completed appointments only
+const CACHE_VER = 'dental-city-clinic-v70.0'; // v70.0: interactive trend charts (Reports + Patient History)
 const urlsToCache = [
   './',
   './index.html',
