@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v75.2'; // v75.2: several patients in the chair at once (one per dentist), queue fits phones
+const CACHE_VER = 'dental-city-clinic-v75.4'; // v75.4: queue check-in names, no double check-in, no placeholder Main Branch
 const urlsToCache = [
   './',
   './index.html',

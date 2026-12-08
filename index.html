@@ -1607,7 +1607,7 @@ function _startNotifChecks(){
 
 // Helper for color reference in JS strings
 function _branchAbbr(branchName){
-  if(!branchName) return 'MBR';
+  if(!branchName) branchName = (typeof _defaultBranch==='function' ? _defaultBranch() : '') || 'Main';
   // Common PH branch abbreviations
   const map = {
     'main branch':'MBR', 'main':'MBR',
@@ -1743,7 +1743,7 @@ function showBranchSetupModal(){
     </div>
     <div class="form-group">
       <label class="form-label">Branch Name *</label>
-      <input class="form-control" id="f_branch_name" placeholder="e.g. Main Branch, Makati Branch..." style="font-size:15px;padding:12px">
+      <input class="form-control" id="f_branch_name" placeholder="e.g. Premier Branch, Makati Branch..." style="font-size:15px;padding:12px">
     </div>`,
     ()=>{
       const name = document.getElementById('f_branch_name')?.value.trim();
@@ -1813,7 +1813,7 @@ function changeBranchName(){
     </div>
     <div class="form-group">
       <label class="form-label">Branch Name *</label>
-      <input class="form-control" id="f_branch_name" value="${current}" placeholder="e.g. Main Branch, Makati Branch..." style="font-size:15px;padding:12px">
+      <input class="form-control" id="f_branch_name" value="${current}" placeholder="e.g. Premier Branch, Makati Branch..." style="font-size:15px;padding:12px">
     </div>
     <p style="font-size:11px;color:#16A34A;margin-top:8px">
       ✅ Saved on this device only — each branch sets their own name.
@@ -2430,9 +2430,9 @@ function canSeeAllBranches(){ if(currentRole==='Developer' && window._devOverrid
 function _seesAllNotifs(){ if(currentRole==='Developer' && window._devOverrideBranch) return false; return currentRole === 'Owner' || currentRole === 'Developer'; }
 
 // ── Branch filter — Staff only sees their own branch data ─────────────────────
-function _myBranch(){ return canSeeAllBranches() ? '' : (getBranchName() || 'Main Branch'); }
+function _myBranch(){ return canSeeAllBranches() ? '' : (getBranchName() || _defaultBranch()); }
 // Safe branch for saving records — Owner/Admin records go untagged (visible to all)
-function _saveBranch(){ return canSeeAllBranches() ? '' : (getBranchName() || 'Main Branch'); }
+function _saveBranch(){ return canSeeAllBranches() ? '' : (getBranchName() || _defaultBranch()); }
 // Unified branch->slug converter — ensures consistent folder naming everywhere
 // v69.4: known branches = staff-account branches + branches already on patient records
 function _knownBranches(){
@@ -2440,13 +2440,23 @@ function _knownBranches(){
   const add=b=>{ b=(b||'').trim(); if(b && b!=='—'){ const k=_branchSlug(b); if(!m[k]) m[k]=b; } };
   try{ Object.values(getAllAccounts()||{}).forEach(a=>add(a.branch)); }catch(e){}
   try{ Object.values(load(KEYS.patients)||{}).forEach(p=>add(p.branch)); }catch(e){}
-  add('Main Branch');
+  delete m[_branchSlug('Main Branch')];   // v75.4: "Main Branch" was a placeholder — Premier is the real branch
   return Object.values(m).sort();
+}
+// v75.4: the real branch to use when none is given: this account's branch, else the first known branch
+function _defaultBranch(){
+  let b=''; try{ b=((getAllAccounts()||{})[_loggedInUser]||{}).branch||''; }catch(e){}
+  if(b && b!=='Main Branch') return b;
+  let kb=[]; try{ kb=_knownBranches(); }catch(e){}
+  // Owner (no branch of their own): the busiest branch, i.e. the one with the most patients
+  if(kb.length>1){ const c={}; try{ Object.values(load(KEYS.patients)||{}).forEach(p=>{ const k=(p.branch||'').trim(); if(k) c[k]=(c[k]||0)+1; }); }catch(e){}
+    kb=[...kb].sort((a,b)=>(c[b]||0)-(c[a]||0)); }
+  return kb[0] || 'Premier Branch';
 }
 // v69.4: Owner/Admin pick the branch a new record belongs to (staff stay locked to theirs)
 function _branchPickerRow(cur){
   if(!canSeeAllBranches()) return '';
-  const list=_knownBranches(); cur=(cur||'').trim()||'Main Branch';
+  const list=_knownBranches(); cur=(cur||'').trim()|| _defaultBranch();
   if(!list.includes(cur)) list.push(cur);
   return `<div class="form-group"><label class="form-label">Branch</label>
   <select class="form-control" id="f_branch">${list.map(b=>`<option value="${_esc(b)}"${b===cur?' selected':''}>${_esc(b)}</option>`).join('')}</select></div>`;
@@ -4075,7 +4085,7 @@ function generatePhilHealthClaim(billingId) {
       patient_share: patient_share,
       status: 'pending',
       created_date: today(),
-      branch: billing.branch || patient.branch || _saveBranch() || 'Main Branch'
+      branch: billing.branch || patient.branch || _saveBranch() || _defaultBranch()
     };
     
     claims[claim.id] = claim;
@@ -4296,7 +4306,7 @@ async function approveIntake(id){
     const newPatient = {
       name: r.name||'', age: r.age||'', gender: r.gender||'', contact: r.contact||'',
       email: r.email||'', address: r.address||'', medical_history: r.medical_history||'',
-      allergies: r.allergies||'', branch: r.branch || getBranchName() || 'Main Branch',
+      allergies: r.allergies||'', branch: r.branch || getBranchName() || _defaultBranch(),
       philhealth_has: false, philhealth_member_id: '', xrays: []
     };
 
@@ -4345,7 +4355,8 @@ function _scheduleApptFor(patientId, procedureType, prefDate, prefTime){
     // Fix (audit): same as addApt() — inherit the patient's own branch first.
     const aptData = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:fval('status'),notes:fval('notes'),
-      branch: _saveBranch() || (pts[patientId] && pts[patientId].branch) || 'Main Branch'};
+      patient_name: (pts[fval('patient_id')]||{}).name || '',   // v75.3
+      branch: _saveBranch() || (pts[patientId] && pts[patientId].branch) || _defaultBranch()};
     // v72: same checks as addApt()
     const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
     if(_apptConflict(apts, aptData, null)){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
@@ -4669,7 +4680,7 @@ function addPatient(){
       philhealth_has: document.getElementById('f_ph_has')?.checked || false,
       philhealth_member_id: document.getElementById('f_ph_member_id')?.value || '',
       xrays: [],
-      branch: fval('branch') || _saveBranch() || 'Main Branch'};
+      branch: fval('branch') || _saveBranch() || _defaultBranch()};
     save(KEYS.patients, pts, id);
     _auditLog('CREATE', 'patients', id, `New patient: ${fval('name')}`);
     closeModal();
@@ -4735,7 +4746,7 @@ async function editPatient(id){
       allergies:fval('allergies'),gender:fval('gender'),
       philhealth_has: document.getElementById('f_ph_has')?.checked || false,
       philhealth_member_id: document.getElementById('f_ph_member_id')?.value || '',
-      branch: fval('branch') || p.branch || _saveBranch() || 'Main Branch',
+      branch: fval('branch') || p.branch || _saveBranch() || _defaultBranch(),
       updated_at: new Date().toISOString()};
     save(KEYS.patients, pts, id);
     _auditLog('UPDATE', 'patients', id, `Updated: ${fval('name')}`);
@@ -4874,7 +4885,8 @@ async function addApt(){
     const _selPt = pts[fval('patient_id')];
     const aptData = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:fval('status'),notes:fval('notes'),
-      branch: _saveBranch() || (_selPt && _selPt.branch) || 'Main Branch'};
+      patient_name: (_selPt||{}).name || '',   // v75.3
+      branch: _saveBranch() || (_selPt && _selPt.branch) || _defaultBranch()};
     const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
     const _clash = _apptConflict(apts, aptData, null);
     if(_clash){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
@@ -4908,7 +4920,7 @@ async function _addTxFromApt(apt, aptId){
     const id  = nextId(txs,'T');
     const txData = {patient_id:fval('patient_id'),procedure:fval('procedure'),date:fval('date'),
       tooth:fval('tooth'),dentist:fval('dentist'),cost:fval('cost'),notes:fval('notes'),
-      branch: apt.branch || _saveBranch() || 'Main Branch',
+      branch: apt.branch || _saveBranch() || _defaultBranch(),
       apt_id: aptId || null};
     txs[id] = txData;
     save(KEYS.treatments, txs, id);
@@ -4941,7 +4953,7 @@ function _addBillFromTx(tx){
     const bil  = load(KEYS.billing);
     const id   = nextId(bil,'B');
     const paid0 = parseFloat(form.paid||0);
-    bil[id] = {...form, branch: tx.branch || _saveBranch() || 'Main Branch',
+    bil[id] = {...form, branch: tx.branch || _saveBranch() || _defaultBranch(),
       payments: paid0>0 ? [{date:form.date, amount:_money(paid0), method:form.payment_method||'Cash', notes:'Initial payment'}] : []};
     bil[id].status = _billStatus(bil[id]);
     save(KEYS.billing, bil, id);
@@ -4960,12 +4972,13 @@ async function editApt(id){
     if(!fval('patient_id')){ toast('Select a patient'); return; }
     if(!(await _checkCloudVersion('appointments', id, prev))) return;
     const newStatus = fval('status');
-    const _cand = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),dentist:fval('dentist'),status:newStatus,branch:prev.branch||_saveBranch()||'Main Branch'};
+    const _cand = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),dentist:fval('dentist'),status:newStatus,branch:prev.branch||_saveBranch()|| _defaultBranch()};
     const _bad = _apptInvalid(apts, _cand, id); if(_bad){ toast('⚠️ '+_bad); return; }
     const _clash = _apptConflict(apts, _cand, id);
     if(_clash){ toast('⛔ '+(_cand.dentist||'Dentist')+' is already booked at '+_cand.time+' on '+_cand.date); return; }
     apts[id] = {...prev, patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:newStatus,notes:fval('notes'),
+      patient_name: (load(KEYS.patients)[fval('patient_id')]||{}).name || prev.patient_name || '',   // v75.3
       updated_at:new Date().toISOString()};
     save(KEYS.appointments, apts, id);
     closeModal();
@@ -5299,7 +5312,7 @@ async function addTx(){
       dentist:    fval('dentist'),
       cost:       fval('cost'),
       notes:      fval('notes'),
-      branch:     _saveBranch() || (pts[fval('patient_id')]||{}).branch || 'Main Branch'
+      branch:     _saveBranch() || (pts[fval('patient_id')]||{}).branch || _defaultBranch()
     };
     txs[id] = txData;
     save(KEYS.treatments, txs, id);
@@ -5670,7 +5683,7 @@ function addBill(){
     const bil = load(KEYS.billing);
     const id  = nextId(bil,'B');
     const paid0 = parseFloat(form.paid||0);
-    bil[id] = {...form, branch: _saveBranch() || (pts[form.patient_id]||{}).branch || 'Main Branch', // v69.3: follow patient's branch
+    bil[id] = {...form, branch: _saveBranch() || (pts[form.patient_id]||{}).branch || _defaultBranch(), // v69.3: follow patient's branch
       payments: paid0>0 ? [{date:form.date, amount:_money(paid0), method:form.payment_method||'Cash', notes:'Initial payment'}] : []};
     bil[id].status = _billStatus(bil[id]);
     save(KEYS.billing, bil, id);
@@ -6203,7 +6216,7 @@ function addItem(){
     inv[id] = {category:fval('category'),name:fval('name'),quantity:fval('quantity'),
       unit:fval('unit'),reorder:fval('reorder'),unit_cost:fval('unit_cost'),
       supplier:fval('supplier'),expiry:fval('expiry'),
-      branch: fval('branch') || _saveBranch() || 'Main Branch'};
+      branch: fval('branch') || _saveBranch() || _defaultBranch()};
     save(KEYS.inventory, inv, id);
     closeModal(); toast('✅ Item added!'); showInventory();
   });
@@ -6218,7 +6231,7 @@ async function editItem(id){
     inv[id] = {...inv[id], category:fval('category'),name:fval('name'),quantity:fval('quantity'),
       unit:fval('unit'),reorder:fval('reorder'),unit_cost:fval('unit_cost'),
       supplier:fval('supplier'),expiry:fval('expiry'),
-      branch: fval('branch') || inv[id].branch || _saveBranch() || 'Main Branch',
+      branch: fval('branch') || inv[id].branch || _saveBranch() || _defaultBranch(),
       updated_at:new Date().toISOString()};
     save(KEYS.inventory, inv, id);
     closeModal(); toast('✅ Item updated!'); showInventory();
@@ -6544,7 +6557,7 @@ function exportInventory(){
 // BACKUP — EXPORT & IMPORT
 // ══════════════════════════════════════════════════════════════════════════════
 function exportBackup(){
-  const branch = _saveBranch() || 'Main Branch';
+  const branch = _saveBranch() || _defaultBranch();
   const date   = today();
   const pts    = load(KEYS.patients);
   const apts   = load(KEYS.appointments);
@@ -7086,7 +7099,7 @@ function _showBackupRequiredModal(daysSince){
 // ── SEND TO MAIN BRANCH ───────────────────────────────────────────────────────
 function sendToMainBranch(){
   const savedName = getBranchName();
-  openModal('📤 Send Report to Main Branch',`
+  openModal('📤 Send Report to Head Office',`
     <div style="text-align:center;margin-bottom:16px">
       <div style="font-size:36px">📤</div>
       <p style="color:var(--muted);font-size:13px;margin-top:8px">
@@ -7098,7 +7111,7 @@ function sendToMainBranch(){
       <input class="form-control" id="f_send_branch" value="${savedName||''}" placeholder="e.g. Makati Branch">
     </div>
     <div class="form-group">
-      <label class="form-label">Main Branch Contact (optional)</label>
+      <label class="form-label">Head Office Contact (optional)</label>
       <input class="form-control" id="f_send_contact" placeholder="e.g. Viber: 09XX or email@clinic.com">
     </div>
     <p style="font-size:11px;color:var(--muted);margin-top:4px">📎 A CSV file will download automatically. Send it to the main branch.</p>`,
@@ -7344,7 +7357,7 @@ function showReports(filterBranch=null){
 
   // ── Branch selector for Owner ──────────────────────────────────────────────
   // Get branches from patients AND from known branch list
-  const knownBranches = ['Main Branch','Manila','BGC','Makati','QC','Bicutan'];
+  const knownBranches = ['Manila','BGC','Makati','QC','Bicutan'];
   const ptBranches    = [...new Set(Object.values(allPts).map(p=>(p.branch||'').trim()).filter(Boolean))];
   const allBranches   = [...new Set([...knownBranches, ...ptBranches])].filter(b=>b).sort();
 
@@ -10296,8 +10309,8 @@ let _queueViewBranch = ''; // for Owner — which branch queue to view
 
 function _queueBranch(){
   // Staff/Admin use their own branch; Owner picks via selector
-  if(canSeeAllBranches()) return _queueViewBranch || getBranchName() || 'Main Branch';
-  return getBranchName() || 'Main Branch';
+  if(canSeeAllBranches()) return _queueViewBranch || getBranchName() || _defaultBranch();
+  return getBranchName() || _defaultBranch();
 }
 function _queueKey(){ return `dc_queue_${_queueBranch()}_${_fmtDate(new Date())}`; }
 function _loadQueue(){ try{ return JSON.parse(localStorage.getItem(_queueKey())||'[]'); }catch{ return []; } }
@@ -10307,8 +10320,10 @@ let _queueInterval = null;
 
 function showQueue(){
   if(canSeeAllBranches() && !_queueViewBranch){
-    // Default owner to their own branch name or first available
-    _queueViewBranch = getBranchName() || '';
+    // v75.3: default to the account's own branch (Admins have one), else the first real branch — never a made-up "Main Branch"
+    let _accB = ''; try{ _accB = ((getAllAccounts()||{})[_loggedInUser]||{}).branch || ''; }catch(e){}
+    const _kb = _knownBranches().filter(b=>b!=='Main Branch');
+    _queueViewBranch = getBranchName() || _accB || _defaultBranch();   // v75.4: same default as everywhere else
   }
   _renderQueue();
   // Auto-refresh every 15 seconds
@@ -10438,17 +10453,18 @@ function _renderQueue(){
       <div style="font-weight:700;color:var(--navy);margin-bottom:10px;font-size:14px">📋 Today's Scheduled — Quick Add to Queue</div>
       <div style="display:flex;flex-direction:column;gap:6px">
         ${todayApts.map(([id,a])=>{
-          const inQueue = queue.some(q=>q.aptId===id);
+          const inQueue = queue.some(q=>q.aptId===id || (q.patientId && q.patientId===a.patient_id && q.status!=='Done' && q.status!=='No-show'));
+          const _pn = (pts[a.patient_id]||{}).name || a.patient_name || '—';   // v75.3
           return `<div style="display:flex;align-items:center;justify-content:space-between;
             background:var(--bg);border:1.5px solid var(--border);border-radius:10px;padding:10px 14px">
             <div>
-              <span style="font-weight:700;color:var(--navy)">${_esc(a.patient_name||'—')}</span>
-              <span style="font-size:12px;color:var(--muted);margin-left:8px">${a.time||'—'} · ${_esc(a.type||'—')} · Dr. ${_esc(a.dentist||'—')}</span>
+              <span style="font-weight:700;color:var(--navy)">${_esc(_pn)}</span>
+              <span style="font-size:12px;color:var(--muted);margin-left:8px">${cleanTime(a.time)||'—'} · ${_esc(a.type||'—')} · ${_drLabel(a.dentist)}</span>
             </div>
             ${inQueue
               ? `<span style="font-size:12px;color:var(--green);font-weight:700">✅ In Queue</span>`
               : `<button class="btn btn-primary btn-sm" style="font-size:12px"
-                  onclick="_addToQueue('${id}','${(a.patient_name||'').replace(/'/g,"\'")}','${a.time||''}','${_esc(a.type||'')}','${_esc(a.dentist||'')}')">
+                  onclick="_checkInApt('${id}')">
                   ＋ Check In</button>`
             }
           </div>`;
@@ -10462,10 +10478,7 @@ function _renderQueue(){
       <span style="font-size:12px;font-weight:600;color:var(--muted)">Branch:</span>
       <select id="queueBranchSel" onchange="_queueViewBranch=this.value;_renderQueue()"
         style="padding:6px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;font-weight:700;color:var(--navy);outline:none;background:var(--blue-pale)">
-        ${Object.values(load(KEYS.patients)||{}).reduce((branches,p)=>{
-          if(p.branch && !branches.includes(p.branch)) branches.push(p.branch);
-          return branches;
-        },['Main Branch']).map(b=>`<option value="${_esc(b)}"${b===_queueBranch()?' selected':''}>${_esc(b)}</option>`).join('')}
+        ${[...new Set([_queueBranch(), ..._knownBranches().filter(b=>b!=='Main Branch')])].map(b=>`<option value="${_esc(b)}"${b===_queueBranch()?' selected':''}>${_esc(b)}</option>`).join('')}
       </select>
     </div>` : `<span style="background:var(--blue-pale);color:var(--blue);padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700">🏢 ${_queueBranch()}</span>`;
 
@@ -10500,13 +10513,21 @@ function _renderQueue(){
     ${quickAdd}`;
 }
 
-function _addToQueue(aptId, patientName, time, type, dentist){
+// v75.3: check in a scheduled appointment — name and details come from the records
+function _checkInApt(aptId){
+  const a = load(KEYS.appointments)[aptId]; if(!a){ toast('❌ Appointment not found'); return; }
+  const p = load(KEYS.patients)[a.patient_id] || {};
+  _addToQueue(aptId, p.name || a.patient_name || 'Patient', cleanTime(a.time)||'', a.type||'', a.dentist||'', a.patient_id||null);
+}
+function _addToQueue(aptId, patientName, time, type, dentist, patientId){
   const queue = _loadQueue();
   if(queue.some(q=>q.aptId===aptId)){ toast('Already in queue!'); return; }
+  // v75.3: the same patient can't be waiting twice (e.g. walk-in + their booked appointment)
+  if(patientId && queue.some(q=>q.patientId===patientId && q.status!=='Done' && q.status!=='No-show')){ toast('⚠ '+patientName+' is already in the queue'); return; }
   const waiting = queue.filter(q=>q.status==='Waiting');
   const qNum    = waiting.length + 1;
   queue.push({
-    aptId, patientName, time, type, dentist,
+    aptId, patientId: patientId||null, patientName, time, type, dentist,
     status:'Waiting', qNum,
     arrivedAt: Date.now(),
     notes: ''
@@ -10582,7 +10603,7 @@ function _addToQueueManual(){
         else {
           pid = nextId(pts2,'P');
           pts2[pid] = { name:walkin, contact:wphone, age:'', gender:'', email:'', address:'', medical_history:'', allergies:'',
-            branch: _saveBranch() || _queueBranch() || 'Main Branch', updated_at: new Date().toISOString() };
+            branch: _saveBranch() || _queueBranch() || _defaultBranch(), updated_at: new Date().toISOString() };
           DB.set(KEYS.patients, pts2);
           await _sbUpsertOneVerified('patients', pid, pts2[pid]);   // patient first, so the appointment can link to it
           _auditLog('CREATE', 'patients', pid, `Walk-in patient: ${walkin}`);
@@ -10595,7 +10616,7 @@ function _addToQueueManual(){
         aid = nextId(apts2,'A');
         const nw = new Date();
         apts2[aid] = { patient_id:pid, patient_name:name, date:td, time:String(nw.getHours()).padStart(2,'0')+':'+String(nw.getMinutes()).padStart(2,'0'),
-          dentist:dentist||'', type, status:'Scheduled', notes:notes||'Walk-in', branch: _saveBranch() || pts2[pid]?.branch || 'Main Branch' };
+          dentist:dentist||'', type, status:'Scheduled', notes:notes||'Walk-in', branch: _saveBranch() || pts2[pid]?.branch || _defaultBranch() };
         save(KEYS.appointments, apts2, aid);
       }
       const queue   = _loadQueue();
