@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v78.0'; // v78.0: queue shared across devices (cloud), Refresh pulls latest
+const CACHE_VER = 'dental-city-clinic-v79.0'; // v79.0: phone & tablet layout — centered dashboard cards, one-line top bar
 const urlsToCache = [
   './',
   './index.html',

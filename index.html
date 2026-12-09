@@ -439,6 +439,34 @@ select.form-control{
   .col-opt{display:none!important;}
 }
 
+/* v79: phones & tablets — centered dashboard cards, one-line top bar, lean tables */
+@media (max-width:1024px){
+  #dashCards .card,#main .cards .card{text-align:center;}
+  .topbar .tb-txt,#userNameLabel,#userRoleBadge,#branchEditBtn{display:none!important;}
+  .topbar button,#branchNameBadge,.topbar-title{white-space:nowrap;}
+  #branchNameBadge{max-width:150px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:middle;}
+  .section-header{flex-wrap:wrap;gap:8px;}
+  #main .col-id{display:none!important;}
+}
+@media (max-width:900px){ #main .col-dr{display:none!important;} }
+@media (max-width:700px){
+  #dashCards{grid-template-columns:repeat(2,1fr)!important;gap:10px!important;margin-bottom:18px!important;}
+  #dashCards .card{padding:12px 8px!important;min-width:0;}
+  #dashCards .card-val{font-size:clamp(18px,6.2vw,26px)!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  #dashCards .card-lbl{font-size:11px;}
+  .topbar{gap:6px;}
+  .topbar-title{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;font-size:16px;}
+  #branchBadge{margin-right:2px!important;}
+  #branchNameBadge{max-width:96px;padding:3px 8px!important;font-size:11px!important;}
+  #userBadge{gap:4px!important;margin-right:0!important;}
+  #main .col-ty{display:none!important;}
+  #main tbody td:last-child{white-space:normal!important;}   /* action buttons wrap instead of pushing the table wide */
+  #main tbody td:last-child .btn-sm{padding:5px 8px;margin:2px 0;}
+  #main table.dash-today{display:table!important;width:100%;}
+  #main .dash-today th,#main .dash-today td{white-space:normal!important;padding:8px 6px!important;font-size:12.5px;}
+}
+@media (max-width:380px){ #branchBadge{display:none!important;} }
+
 /* v75.1: queue on phones — no sideways scroll; time + status move under the name */
 .q-mobile-only{display:none;}
 @media (max-width:700px){
@@ -3829,11 +3857,11 @@ function showDashboard(){
       const branch = _getBranch(a, p);
       const isDone = a.status==='Completed'||a.status==='Cancelled'||a.status==='No-show';
       return `<tr>
-        <td>${id}</td>
+        <td class="col-id">${id}</td>
         <td><b onclick="showPatientHistory('${a.patient_id}')" style="cursor:pointer;color:var(--blue);transition:all 0.2s;transform:scale(1)" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">${_esc(pname)}</b>${branchBadge(branch)}</td>
         <td>${cleanTime(a.time)||'—'}</td>
-        <td>${_esc(a.type||'—')}</td>
-        <td>${_esc(a.dentist||'—')}</td>
+        <td class="col-ty">${_esc(a.type||'—')}</td>
+        <td class="col-dr">${_esc(a.dentist||'—')}</td>
         <td>${badgeHtml(a.status||'Scheduled')}</td>
         <td style="white-space:nowrap">
           ${!isDone?`
@@ -3912,8 +3940,8 @@ function showDashboard(){
       </div>
     </div>
     <div class="table-wrap"><div class="table-scroll">
-      <table><thead><tr>
-        <th>ID</th><th>Patient</th><th>Time</th><th>Type</th><th>Dentist</th><th>Status</th><th>Actions</th>
+      <table class="dash-today"><thead><tr>
+        <th class="col-id">ID</th><th>Patient</th><th>Time</th><th class="col-ty">Type</th><th class="col-dr">Dentist</th><th>Status</th><th>Actions</th>
       </tr></thead><tbody>${todayRows}</tbody></table>
     </div></div>
 
