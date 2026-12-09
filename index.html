@@ -971,7 +971,7 @@ async function _sbUpsertOneVerified(table, id, record){
 // ── Known columns per table ───────────────────────────────────────────────────
 const _SB_COLS = {
   patients:     ['id','name','age','gender','contact','email','address','medical_history','allergies','branch','photo','philhealth_has','philhealth_member_id','updated_at'],
-  appointments: ['id','patient_id','patient_name','date','time','dentist','type','status','branch','notes','updated_at'],
+  appointments: ['id','patient_id','patient_name','date','time','dentist','type','status','branch','notes','queue_status','queue_no','arrived_at','finished_at','updated_at'],
   treatments:   ['id','patient_id','patient_name','date','procedure_name','tooth','dentist','cost','notes','branch','bill_id','updated_at'],
   billing:      ['id','patient_id','patient_name','date','services','amount','paid','payment_method','status','branch','notes','payments','discount_type','discount_pct','discounted_amount','hmo_provider','hmo_card','philhealth_eligible','philhealth_covers','philhealth_patient','updated_at'],
   inventory:    ['id','name','category','quantity','unit','reorder','unit_cost','supplier','expiry','branch','updated_at'], // v69.5: inventory is branch-scoped (db-proxy v11)
@@ -10498,8 +10498,60 @@ function _queueBranch(){
   return getBranchName() || _defaultBranch();
 }
 function _queueKey(){ return `dc_queue_${_queueBranch()}_${_fmtDate(new Date())}`; }
-function _loadQueue(){ try{ return JSON.parse(localStorage.getItem(_queueKey())||'[]'); }catch{ return []; } }
-function _saveQueue(q){ localStorage.setItem(_queueKey(), JSON.stringify(q)); }
+// v78: the queue lives in the cloud, on today's appointments (queue_status / queue_no /
+// arrived_at / finished_at), so every PC and phone sees the same queue.
+function _loadQueue(){
+  const apts = load(KEYS.appointments)||{}, pts = load(KEYS.patients)||{}, td = today(), br = _queueBranch();
+  return Object.entries(apts)
+    .filter(([,a])=>a && a.queue_status && cleanDate(a.date)===td && (!br || !a.branch || a.branch===br))
+    .map(([id,a])=>({ aptId:id, patientId:a.patient_id||null, patientName:(pts[a.patient_id]||{}).name||a.patient_name||'Patient',
+      time: cleanTime(a.time)||'', type:a.type||'', dentist:a.dentist||'', notes:a.notes||'',
+      status:a.queue_status, qNum: parseInt(a.queue_no)||0,
+      arrivedAt: a.arrived_at ? Date.parse(a.arrived_at) : 0, finishedAt: a.finished_at ? Date.parse(a.finished_at) : null }))
+    .sort((x,y)=>(x.arrivedAt-y.arrivedAt) || String(x.aptId).localeCompare(String(y.aptId)));
+}
+function _saveQueue(q){
+  window._qLastSave = Date.now();
+  const apts = load(KEYS.appointments)||{}, td = today(), br = _queueBranch();
+  const keep = new Set();
+  (q||[]).forEach(x=>{
+    const a = x.aptId && apts[x.aptId]; if(!a) return;
+    keep.add(x.aptId);
+    const nv = { queue_status:x.status||'Waiting', queue_no: x.qNum||null,
+      arrived_at: x.arrivedAt ? new Date(x.arrivedAt).toISOString() : (a.arrived_at || new Date().toISOString()),
+      finished_at: x.finishedAt ? new Date(x.finishedAt).toISOString() : null };
+    if(a.queue_status!==nv.queue_status || String(a.queue_no||'')!==String(nv.queue_no||'') || (a.arrived_at||null)!==nv.arrived_at || (a.finished_at||null)!==nv.finished_at){
+      Object.assign(a, nv, {updated_at:new Date().toISOString()}); save(KEYS.appointments, apts, x.aptId);
+    }
+  });
+  // anyone no longer in the list was removed from today's queue
+  Object.entries(apts).forEach(([id,a])=>{
+    if(a && a.queue_status && !keep.has(id) && cleanDate(a.date)===td && (!br || !a.branch || a.branch===br)){
+      Object.assign(a, {queue_status:null, queue_no:null, arrived_at:null, finished_at:null, updated_at:new Date().toISOString()});
+      save(KEYS.appointments, apts, id);
+    }
+  });
+}
+// v78: Refresh pulls the latest queue from the cloud (other devices' changes)
+async function _refreshQueue(silent){
+  // don't pull over a change that is still on its way to the cloud
+  const since = Date.now() - (window._qLastSave||0);
+  if(since < 5000){ if(silent) return; await new Promise(r=>setTimeout(r, 5000-since)); }
+  try{
+    for(const t of ['appointments','patients']){
+      const d = await _sbPull(t); if(d===null) continue;
+      // keep anything changed on this device that the cloud doesn't have yet (just-saved walk-ins, status taps)
+      const L = DB.get('dc_default_'+t)||{}, now = Date.now();
+      Object.entries(L).forEach(([id,r])=>{
+        const lt = Date.parse((r&&r.updated_at)||'')||0, st = Date.parse(((d[id]||{}).updated_at)||'')||0;
+        if(!d[id] ? (lt && now-lt < 120000) : lt > st) d[id] = r;
+      });
+      DB.set('dc_default_'+t, d);
+    }
+    if(!silent) toast('🔄 Queue updated');
+  }catch(e){ if(!silent) toast('⚠️ Offline — showing this device\'s copy'); }
+  if(currentPage==='Queue') _renderQueue();
+}
 
 let _queueInterval = null;
 
@@ -10510,12 +10562,22 @@ function showQueue(){
     const _kb = _knownBranches().filter(b=>b!=='Main Branch');
     _queueViewBranch = getBranchName() || _accB || _defaultBranch();   // v75.4: same default as everywhere else
   }
+  // v78: one-time move of this device's old local queue (today) into the cloud queue
+  try{
+    const lk=_queueKey(), old=JSON.parse(localStorage.getItem(lk)||'null');
+    if(Array.isArray(old)){
+      const cur=_loadQueue(); const have=new Set(cur.map(x=>x.aptId)); const apts=load(KEYS.appointments)||{};
+      old.forEach(x=>{ if(x && x.aptId && apts[x.aptId] && !have.has(x.aptId)) cur.push(x); });
+      _saveQueue(cur); localStorage.removeItem(lk);
+    }
+  }catch(e){}
   _renderQueue();
-  // Auto-refresh every 15 seconds
+  _refreshQueue(true);   // v78: show other devices' changes right away
+  // Auto-refresh every 15 seconds — now pulls from the cloud
   if(_queueInterval) clearInterval(_queueInterval);
   _queueInterval = setInterval(()=>{
-    if(currentPage==='Queue') _renderQueue();
-    else clearInterval(_queueInterval);
+    if(currentPage==='Queue' && !document.getElementById('overlay')?.classList.contains('show')) _refreshQueue(true);
+    else if(currentPage!=='Queue') clearInterval(_queueInterval);
   }, 15000);
 }
 
@@ -10675,7 +10737,7 @@ function _renderQueue(){
       </div>
       <div class="btn-row">
         <button class="btn btn-sm" style="background:var(--bg);border:1.5px solid var(--border);color:var(--navy)"
-          onclick="_renderQueue()">🔄 Refresh</button>
+          onclick="_refreshQueue()">🔄 Refresh</button>
         <button class="btn btn-primary btn-sm" onclick="_addToQueueManual()">🚶 Walk-in</button>
         <button class="btn btn-sm" style="background:#FEE2E2;color:#DC2626"
           onclick="_confirmClearQueue()">🗑 Clear</button>

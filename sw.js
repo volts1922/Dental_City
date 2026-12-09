@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v77.0'; // v77.0: one bill per visit, Done opens treatment, treatment completes visit, ₱0 check
+const CACHE_VER = 'dental-city-clinic-v78.0'; // v78.0: queue shared across devices (cloud), Refresh pulls latest
 const urlsToCache = [
   './',
   './index.html',
