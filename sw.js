@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v79.0'; // v79.0: phone & tablet layout — centered dashboard cards, one-line top bar
+const CACHE_VER = 'dental-city-clinic-v79.2'; // v79.2: greeting in top bar, role + name badge hidden
 const urlsToCache = [
   './',
   './index.html',

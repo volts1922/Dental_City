@@ -138,6 +138,11 @@ body{font-family:var(--font-sans);background:var(--bg);color:var(--text);min-hei
   font-family:var(--font-serif);font-size:18px;
   color:var(--text);flex:1;font-weight:500;
 }
+.topbar-head{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.15;}
+.topbar-head .topbar-title{flex:none;}
+.topbar-greet{font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.topbar-greet:empty{display:none;}
+#userRoleBadge,#userNameLabel{display:none!important;} /* v79.2: greeting shows the name; role hidden for space */
 .topbar-clock{font-size:11.5px;color:var(--muted);font-weight:500;white-space:nowrap;letter-spacing:0.2px;}
 
 /* ── Main content ── */
@@ -577,7 +582,7 @@ select.form-control{
 <!-- Top bar -->
 <header class="topbar">
   <button class="menu-btn" onclick="toggleSidebar()">☰</button>
-  <div class="topbar-title" id="topbarTitle">Dashboard</div>
+  <div class="topbar-head"><div class="topbar-greet" id="topbarGreet"></div><div class="topbar-title" id="topbarTitle">Dashboard</div></div>
   <div id="branchBadge" style="display:none;align-items:center;gap:8px;margin-right:12px">
     <span id="branchNameBadge" style="background:var(--navy);color:#fff;padding:4px 14px;border-radius:20px;font-size:12px;font-weight:600;"></span>
     <button id="branchEditBtn" onclick="changeBranchName()" style="background:none;border:none;cursor:pointer;font-size:12px;color:var(--muted)" title="Change branch name">✏</button>
@@ -1742,6 +1747,18 @@ function updateClock(){
   (document.getElementById('clock')||{}).textContent =
     now.toLocaleDateString('en-PH',{month:'long',day:'numeric',year:'numeric'}) + '  ' +
     now.toLocaleTimeString('en-PH',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  updateGreeting(now);
+}
+// Greeting: "Good morning, Ana 👋" for whoever is logged in
+function updateGreeting(now){
+  const el = document.getElementById('topbarGreet'); if(!el) return;
+  let who=null; try{ who = _appUnlocked ? currentUser : null; }catch(e){} // vars may not exist yet at first load
+  if(!who){ el.textContent=''; return; }
+  const h = (now||new Date()).getHours();
+  const g = h<12 ? 'Good morning' : h<18 ? 'Good afternoon' : 'Good evening';
+  const first = String(who).trim().split(/\s+/)[0];
+  const t = g + ', ' + first + ' 👋';
+  if(el.textContent!==t) el.textContent = t;
 }
 setInterval(updateClock, 1000); updateClock();
 
