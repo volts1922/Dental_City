@@ -142,7 +142,21 @@ body{font-family:var(--font-sans);background:var(--bg);color:var(--text);min-hei
 .topbar-head .topbar-title{flex:none;}
 .topbar-greet{font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .topbar-greet:empty{display:none;}
-#userRoleBadge,#userNameLabel{display:none!important;} /* v79.2: greeting shows the name; role hidden for space */
+#userRoleBadge,#userNameLabel{display:none!important;}
+/* v80: animations */
+@keyframes greetIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.topbar-greet.anim{animation:greetIn .6s cubic-bezier(.22,1,.36,1) both;}
+.topbar-title.anim{animation:greetIn .45s cubic-bezier(.22,1,.36,1) both;}
+.toast .tk{display:inline-block;width:18px;height:18px;vertical-align:-4px;margin-right:8px;}
+.toast .tk circle{stroke:#34D399;stroke-width:2.5;fill:none;stroke-dasharray:63;stroke-dashoffset:63;}
+.toast .tk path{stroke:#fff;stroke-width:2.8;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:20;stroke-dashoffset:20;}
+.toast.show .tk circle{animation:tkDraw .45s ease-out .05s forwards;}
+.toast.show .tk path{animation:tkDraw .3s ease-out .4s forwards;}
+.toast.ok{border-left-color:#34D399;}
+@keyframes tkDraw{to{stroke-dashoffset:0}}
+@keyframes tkPop{0%{transform:scale(.6)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
+.toast.show .tk{animation:tkPop .5s cubic-bezier(.34,1.56,.64,1) .35s both;}
+@media (prefers-reduced-motion:reduce){.topbar-greet.anim,.topbar-title.anim,.toast .tk{animation:none!important}.toast .tk circle,.toast .tk path{stroke-dashoffset:0!important;animation:none!important}} /* v79.2: greeting shows the name; role hidden for space */
 .topbar-clock{font-size:11.5px;color:var(--muted);font-weight:500;white-space:nowrap;letter-spacing:0.2px;}
 
 /* ── Main content ── */
@@ -508,6 +522,7 @@ select.form-control{
       <input type="file" accept=".csv" onchange="importBackup(event)" style="display:none">
     </label>
     <button onclick="(isAdmin()||isOwner())&&changePassword()" id="changePwBtnSidebar" class="changePwBtn" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">🔑 Change Password</button>
+    <button onclick="changeDisplayName()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">😊 Change Display Name</button>
     <button class="staff-hide" onclick="changeUsername()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">✏️ Change Username</button>
     <div style="border-top:1px solid rgba(255,255,255,0.1);margin:10px 0 8px"></div>
     <button onclick="doLogout()" style="width:100%;padding:10px;background:rgba(220,38,38,0.15);
@@ -1758,9 +1773,34 @@ function updateGreeting(now){
   const g = h<12 ? 'Good morning' : h<18 ? 'Good afternoon' : 'Good evening';
   const first = String(who).trim().split(/\s+/)[0];
   const t = g + ', ' + first + ' 👋';
-  if(el.textContent!==t) el.textContent = t;
+  if(el.textContent!==t){ el.textContent = t; el.classList.remove('anim'); void el.offsetWidth; el.classList.add('anim'); }
 }
 setInterval(updateClock, 1000); updateClock();
+
+// v80: numbers count up on cards (e.g. 0 → 128, ₱0 → ₱45,300)
+function _countUp(el){
+  const final = el.textContent; if(el._cuFinal===final) return;
+  const m = final.match(/^([^\d-]*)(-?[\d,]+(?:\.\d+)?)(.*)$/s); if(!m){ el._cuFinal=final; return; }
+  const n = parseFloat(m[2].replace(/,/g,'')); if(!isFinite(n) || n===0){ el._cuFinal=final; return; }
+  const dec = (m[2].split('.')[1]||'').length, comma = m[2].includes(',');
+  const fmt = v => { let x=v.toFixed(dec); if(comma){ const [i,d]=x.split('.'); x=i.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(d?'.'+d:''); } return m[1]+x+m[3]; };
+  el._cuFinal = final; const t0 = performance.now(), D = 900;
+  const step = now => { if(el._cuFinal!==final) return; const k=Math.min(1,(now-t0)/D), e=1-Math.pow(1-k,3);
+    el._cuSelf=true; el.textContent = k<1 ? fmt(n*e) : final; el._cuSelf=false; if(k<1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+(function(){
+  if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let q=null;
+  const run=()=>{ q=null; document.querySelectorAll('#main .card-val').forEach(el=>{ if(!el._cuSelf) _countUp(el); }); };
+  const start=()=>{ const main=document.getElementById('main'); if(!main) return;
+    new MutationObserver(muts=>{ if(muts.some(x=>x.target._cuSelf||x.target.parentNode&&x.target.parentNode._cuSelf)) return; if(!q) q=setTimeout(run,30); })
+      .observe(main,{childList:true,subtree:true,characterData:true});
+    const tt=document.getElementById('topbarTitle');
+    if(tt) new MutationObserver(()=>{ tt.classList.remove('anim'); void tt.offsetWidth; tt.classList.add('anim'); }).observe(tt,{childList:true,characterData:true,subtree:true});
+  };
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
+})();
 
 function initBranchName(){
   let name = getBranchName();
@@ -1904,7 +1944,15 @@ function changeBranchName(){
 
 function toast(msg, dur=2500){
   const t = document.getElementById('toast');
-  t.textContent = msg; t.classList.add('show');
+  const m = String(msg);
+  t.classList.remove('show','ok');
+  if(m.startsWith('✅')){
+    t.innerHTML = '<svg class="tk" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.2 3.2L17 9"/></svg>';
+    t.appendChild(document.createTextNode(m.replace(/^✅\s*/,'')));
+    t.classList.add('ok'); void t.offsetWidth;
+  } else { t.textContent = m; }
+  t.classList.add('show');
+  clearTimeout(t._tm); t._tm = setTimeout(()=>t.classList.remove('show'), dur); return;
   setTimeout(()=>t.classList.remove('show'), dur);
 }
 
@@ -2440,6 +2488,30 @@ function changePassword(){
       toast(`✅ Password changed for ${accounts[u]?.name||u}!`);
     }, '🔑 Change Password'
   );
+}
+
+// ── Change Display Name (the name in "Good morning, ___") ─────────────────
+function changeDisplayName(){
+  const accounts = getAllAccounts();
+  const acc = accounts[_loggedInUser];
+  if(!acc){ toast('Account not found — please log in again'); return; }
+  openModal('😊 Change Display Name',`
+    <div class="form-group">
+      <label class="form-label">Your name</label>
+      <input class="form-control" id="f_my_name" maxlength="40" value="${_esc(acc.name||'')}" placeholder="e.g. Dr. Ana Santos">
+      <div style="font-size:12px;color:var(--muted);margin-top:6px">Shown in the greeting at the top. The first word is used, e.g. "Good morning, Ana".</div>
+    </div>`, ()=>{
+    const name = (document.getElementById('f_my_name')?.value||'').trim();
+    if(!name){ toast('Name cannot be empty'); return; }
+    const a2 = getAllAccounts();
+    a2[_loggedInUser] = { ...a2[_loggedInUser], name };
+    _saveAccounts(a2);
+    currentUser = name;
+    (document.getElementById('userNameLabel')||{}).textContent = name;
+    updateGreeting();
+    closeModal();
+    toast('✅ Display name updated');
+  }, '💾 Save');
 }
 
 // ── Change Username ───────────────────────────────────────────────────────────
@@ -3206,7 +3278,8 @@ function editAccount(username){
     </div>
     <div class="form-group">
       <label class="form-label">Role *</label>
-      <select class="form-control" id="f_edit_role">
+      <select class="form-control" id="f_edit_role"${acc.role==='Owner'?' disabled':''}>
+        ${acc.role==='Owner'?'<option value="Owner" selected>Owner</option>':''}
         <option value="BranchAdmin"${acc.role==='BranchAdmin'?' selected':''}>Branch Admin</option>
         <option value="Staff"${acc.role==='Staff'?' selected':''}>Staff</option>
         <option value="Admin"${acc.role==='Admin'?' selected':''}>Admin (all branches)</option>
@@ -3222,7 +3295,8 @@ function editAccount(username){
       const branch = (document.getElementById('f_edit_branch')?.value||'').trim();
       if(!name){ toast('Display name required'); return; }
       const accounts2 = getAllAccounts();
-      accounts2[username] = { ...accounts2[username], name, role, branch: role==='Admin'?null:branch };
+      accounts2[username] = { ...accounts2[username], name, role, branch: (role==='Admin'||role==='Owner')?null:branch };
+      if(username===_loggedInUser){ currentUser=name; updateGreeting(); }
       _saveAccounts(accounts2);
       closeModal();
       toast('✅ Account updated!');

@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v79.2'; // v79.2: greeting in top bar, role + name badge hidden
+const CACHE_VER = 'dental-city-clinic-v80.0'; // v80.0: count-up cards, greeting animation, animated success check, change display name
 const urlsToCache = [
   './',
   './index.html',
