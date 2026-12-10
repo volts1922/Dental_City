@@ -522,7 +522,7 @@ select.form-control{
       <input type="file" accept=".csv" onchange="importBackup(event)" style="display:none">
     </label>
     <button onclick="(isAdmin()||isOwner())&&changePassword()" id="changePwBtnSidebar" class="changePwBtn" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">🔑 Change Password</button>
-    <button onclick="changeDisplayName()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">😊 Change Display Name</button>
+    <button class="staff-hide" onclick="changeDisplayName()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">😊 Change Display Name</button>
     <button class="staff-hide" onclick="changeUsername()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">✏️ Change Username</button>
     <div style="border-top:1px solid rgba(255,255,255,0.1);margin:10px 0 8px"></div>
     <button onclick="doLogout()" style="width:100%;padding:10px;background:rgba(220,38,38,0.15);
@@ -1965,7 +1965,7 @@ function _alert(msg, icon='ℹ️'){
       <div style="background:#fff;border-radius:16px;padding:28px 28px 20px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.18);text-align:center;position:relative">
         <button type="button" class="_dlgX" aria-label="Close" style="position:absolute;top:8px;right:8px;width:36px;height:36px;border:none;border-radius:50%;background:#F1F5F9;color:#475569;font-size:16px;cursor:pointer">✕</button>
         <div style="font-size:32px;margin-bottom:10px">${icon}</div>
-        <div style="font-size:14px;color:#1E293B;line-height:1.6;margin-bottom:20px">${msg}</div>
+        <div style="font-size:14px;color:#1E293B;line-height:1.6;margin-bottom:20px;white-space:pre-line">${_esc(msg)}</div>
         <button type="button" 
           style="background:#0F2744;color:#fff;border:none;border-radius:8px;padding:10px 32px;font-size:14px;font-weight:700;cursor:pointer;width:100%">
           OK
@@ -1990,7 +1990,7 @@ function _confirm(msg, opts={}){
       <div style="background:#fff;border-radius:16px;padding:28px 28px 20px;max-width:380px;width:100%;box-shadow:0 8px 40px rgba(0,0,0,0.18);text-align:center;position:relative">
         <button type="button" class="_dlgX" aria-label="Close" style="position:absolute;top:8px;right:8px;width:36px;height:36px;border:none;border-radius:50%;background:#F1F5F9;color:#475569;font-size:16px;cursor:pointer">✕</button>
         <div style="font-size:32px;margin-bottom:10px">${icon}</div>
-        <div style="font-size:14px;color:#1E293B;line-height:1.6;margin-bottom:20px">${msg}</div>
+        <div style="font-size:14px;color:#1E293B;line-height:1.6;margin-bottom:20px;white-space:pre-line">${_esc(msg)}</div>
         <div style="display:flex;gap:10px">
           <button id="_cnfNo"  style="flex:1;background:#F1F5F9;color:#475569;border:none;border-radius:8px;padding:10px;font-size:14px;font-weight:600;cursor:pointer">${noText}</button>
           <button id="_cnfOk"  style="flex:1;background:${okColor};color:#fff;border:none;border-radius:8px;padding:10px;font-size:14px;font-weight:700;cursor:pointer">${okText}</button>
@@ -5017,6 +5017,8 @@ function deletePatient(id){
   const extra = details.length ? `\n\nThis will also delete:\n• ${details.join('\n• ')}` : '';
   // v69.3: matches db-proxy v10 — BranchAdmin can't delete patients that have bills
   if(currentRole==='BranchAdmin' && bilCount){ toast('⛔ This patient has billing records — ask the Owner/Admin to delete.'); return; }
+  // v80.1 (audit): bills are protected in the database — they must be deleted first, on purpose, in Billing
+  if(bilCount){ _alert(`"${name}" still has ${bilCount} bill(s).\n\nTo protect payment records, delete the bills first in Billing, then delete the patient.`, '🧾'); return; }
 
   confirmDelete(`Delete patient "${name}"?${extra}`, async ()=>{
     // Collect related IDs before deleting
@@ -9065,7 +9067,7 @@ function printXray(xid){
   const x     = xrays[xid];
   if(!x){ toast('❌ Not found'); return; }
   const cl = getClinic();
-  _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>X-Ray — ${x.label}</title>
+  _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>X-Ray — ${_esc(x.label)}</title>
   <style>body{font-family:Arial,sans-serif;text-align:center;padding:24px;background:#fff}
   h2{color:#0B3D6E;margin-bottom:4px}p{color:#666;font-size:12px;margin:2px}
   img{max-width:100%;max-height:600px;border-radius:8px;background:#000;display:block;margin:16px auto}
@@ -9073,8 +9075,8 @@ function printXray(xid){
   @media print{@page{size:A4;margin:10mm}button{display:none}}</style></head><body>
   <div style="font-size:28px">🦷</div>
   <h2>${cl.name}</h2>
-  <p>${x.patient_name||'—'} · ${cleanDate(x.date)}</p>
-  <p style="font-weight:700;font-size:14px;color:#0B3D6E">${x.label||'Dental X-Ray'}</p>
+  <p>${_esc(x.patient_name||'—')} · ${_esc(cleanDate(x.date))}</p>
+  <p style="font-weight:700;font-size:14px;color:#0B3D6E">${_esc(x.label||'Dental X-Ray')}</p>
   <img src="${x.image}" crossorigin="anonymous">
   <div class="footer">${cl.name} · Printed: ${new Date().toLocaleString('en-PH')}</div>
   <button onclick="window.print()" style="background:#0B3D6E;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-size:14px;cursor:pointer;margin-top:16px">🖨 Print</button>

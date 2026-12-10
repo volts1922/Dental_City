@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.0'; // v80.0: count-up cards, greeting animation, animated success check, change display name
+const CACHE_VER = 'dental-city-clinic-v80.1'; // v80.1: audit fixes — x-ray print escaping, display-name button hidden for Staff
 const urlsToCache = [
   './',
   './index.html',
