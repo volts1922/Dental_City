@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.5'; // v80.5: appointment lengths (overlap clash) + Save shows Checking…
+const CACHE_VER = 'dental-city-clinic-v80.6'; // v80.6: username rename moves the same account (server-side), editable in Accounts
 const urlsToCache = [
   './',
   './index.html',

@@ -717,6 +717,30 @@ async function _efLogin(username, password){
 }
 
 // ── Call the login Edge Function to change a password ─────────────────────────
+// v80.6: rename on the server — moves the SAME account (row + password + chat), no copies
+async function _efRenameUser(oldUsername, newUsername){
+  try{
+    const r = await fetch(_EF_BASE + '/login', {
+      method:'POST',
+      headers:{ 'apikey':_SB_API_KEY, 'Authorization':'Bearer '+_SB_API_KEY, 'Content-Type':'application/json' },
+      body: JSON.stringify({ action:'rename_user', token:_appToken, targetUsername: oldUsername, newUsername })
+    });
+    return await r.json();
+  }catch(e){ return { success:false, error:e.message }; }
+}
+// After a successful server rename: move the account on this device too
+function _applyRenameLocally(oldU, newU, newToken){
+  const accs = getAllAccounts();
+  if(accs[oldU]){ accs[newU] = { ...accs[oldU] }; delete accs[oldU]; }
+  const copy = Object.assign({}, accs); delete copy.owner;
+  localStorage.setItem(_ACCOUNTS_KEY, JSON.stringify(copy));        // local only — the server already has it
+  try{ const h = JSON.parse(localStorage.getItem(_PW_STORE_KEY)||'{}'); if(h[oldU]){ h[newU]=h[oldU]; delete h[oldU]; localStorage.setItem(_PW_STORE_KEY, JSON.stringify(h)); } }catch(e){}
+  if(oldU === _loggedInUser){
+    _loggedInUser = newU;
+    if(newToken) _appToken = newToken;
+    try{ const ss = JSON.parse(sessionStorage.getItem('dc_sess')||'null'); if(ss){ ss.u = newU; if(newToken) ss.token = newToken; sessionStorage.setItem('dc_sess', JSON.stringify(ss)); } }catch(e){}
+  }
+}
 async function _efChangePassword(newPassword, targetUsername){
   try{
     const r = await fetch(_EF_BASE + '/login', {
@@ -2114,6 +2138,14 @@ async function _pullAccountsFromCloud(){
         });
       }
     });
+    // v80.6: forget accounts that were renamed or deleted on the server, so this device
+    // never re-uploads an old username (only within what this login is allowed to see)
+    const cloudIds = new Set(rows.map(r=>r.id)), myB = getBranchName();
+    Object.keys(merged).forEach(k=>{
+      if(k==='owner' || cloudIds.has(k)) return;
+      const a = merged[k] || {};
+      if(canSeeAllBranches() || (myB && a.branch===myB)) delete merged[k];
+    });
     localStorage.setItem(_ACCOUNTS_KEY, JSON.stringify(merged));
   }catch(e){ }
 }
@@ -2533,31 +2565,12 @@ async function changeUsername(){
     const err = document.getElementById('unameErr');
     if(!newName){ err.textContent='Username cannot be empty'; return; }
     if(newName === _loggedInUser){ err.textContent='Same as current username'; return; }
-    if(accounts[newName]){ err.textContent='Username already taken'; return; }
-    if(!/^[a-z0-9_]+$/.test(newName)){ err.textContent='Only lowercase letters, numbers, underscores'; return; }
-
-    // Copy account to new key, delete old
-    accounts[newName] = { ...acc };
-    delete accounts[_loggedInUser];
-    _saveAccounts(accounts);
-
-    // Move password hash
-    let hashes = {};
-    try{ hashes = JSON.parse(localStorage.getItem(_PW_STORE_KEY)||'{}'); }catch(e){}
-    if(hashes[_loggedInUser]){
-      hashes[newName] = hashes[_loggedInUser];
-      delete hashes[_loggedInUser];
-      localStorage.setItem(_PW_STORE_KEY, JSON.stringify(hashes));
-    }
-
-    // Update Supabase
-    _sbUpsertOne('accounts', newName, accounts[newName]).catch(()=>{});
-    _sbDelete('accounts', _loggedInUser).catch(()=>{});
-
-    _loggedInUser = newName;
-    (document.getElementById('userNameLabel')||{}).textContent = newName;
+    if(!/^[a-z0-9_]{3,30}$/.test(newName)){ err.textContent='3-30 lowercase letters, numbers or _'; return; }
+    const res = await _efRenameUser(_loggedInUser, newName);
+    if(!res || !res.success){ err.textContent = (res && res.error) || 'Could not change username — check your connection'; return; }
+    _applyRenameLocally(_loggedInUser, newName, res.token);
     closeModal();
-    toast('✅ Username changed to: ' + newName);
+    toast('✅ Username changed to: ' + newName + ' — use it next time you log in');
   }, '💾 Save');
 }
 
@@ -3273,7 +3286,8 @@ function editAccount(username){
   openModal(`✏ Edit Account — ${username}`,`
     <div class="form-group">
       <label class="form-label">Username</label>
-      <input class="form-control" value="${username}" disabled style="background:var(--bg-2);font-family:monospace">
+      <input class="form-control" id="f_edit_uname" value="${username}" style="font-family:monospace" maxlength="30">
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">Changing it renames this same account (password stays the same).</div>
     </div>
     <div class="form-group">
       <label class="form-label">Display Name *</label>
@@ -3292,7 +3306,15 @@ function editAccount(username){
       <label class="form-label">Branch Name</label>
       <input class="form-control" id="f_edit_branch" value="${acc.branch||''}" placeholder="Leave blank for Admin role">
     </div>`,
-    ()=>{
+    async ()=>{
+      const newU   = (document.getElementById('f_edit_uname')?.value||'').trim().toLowerCase();
+      if(newU && newU !== username){
+        if(!/^[a-z0-9_]{3,30}$/.test(newU)){ toast('Username: 3-30 lowercase letters, numbers or _'); return; }
+        const res = await _efRenameUser(username, newU);
+        if(!res || !res.success){ toast('❌ '+((res && res.error) || 'Could not rename — check your connection')); return; }
+        _applyRenameLocally(username, newU, res.token);
+        username = newU;
+      }
       const name   = (document.getElementById('f_edit_name')?.value||'').trim();
       const role   = document.getElementById('f_edit_role')?.value;
       const branch = (document.getElementById('f_edit_branch')?.value||'').trim();
