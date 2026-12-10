@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.6'; // v80.6: username rename moves the same account (server-side), editable in Accounts
+const CACHE_VER = 'dental-city-clinic-v80.7'; // v80.7: PhilHealth hidden (SHOW_PHILHEALTH switch)
 const urlsToCache = [
   './',
   './index.html',
