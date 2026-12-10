@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.1'; // v80.1: audit fixes — x-ray print escaping, display-name button hidden for Staff
+const CACHE_VER = 'dental-city-clinic-v80.2'; // v80.2: fix dashboard count-up stuck at 0
 const urlsToCache = [
   './',
   './index.html',
