@@ -4581,7 +4581,7 @@ function _scheduleApptFor(patientId, procedureType, prefDate, prefTime){
   openModal('Schedule Appointment', aptForm({
     patient_id:patientId, type:procedureType||'Check-up / Consultation',
     date: prefDate||today(), time: prefTime||'09:00'
-  }), ()=>{
+  }), async ()=>{
     if(!fval('patient_id')){ toast('Select a patient'); return; }
     const apts = load(KEYS.appointments);
     const aid  = nextId(apts,'A');
@@ -4592,7 +4592,9 @@ function _scheduleApptFor(patientId, procedureType, prefDate, prefTime){
       branch: _saveBranch() || (pts[patientId] && pts[patientId].branch) || _defaultBranch()};
     // v72: same checks as addApt()
     const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
-    if(_apptConflict(apts, aptData, null)){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
+    if(window._aptSaving) return; window._aptSaving = true;
+    let _clash; try{ _clash = await _apptConflictLive(apts, aptData, null); } finally { window._aptSaving = false; }
+    if(_clash){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
     apts[aid] = aptData;
     save(KEYS.appointments, apts, aid);
     closeModal();
@@ -5105,11 +5107,24 @@ function _apptConflict(apts, cand, excludeId){
   }
   return null;
 }
+// v80.3: also check the cloud, so two devices can't book the same dentist + time
+// before they sync. Offline or slow (>4s) → falls back to this device's data only.
+async function _apptConflictLive(apts, cand, excludeId){
+  const local = _apptConflict(apts, cand, excludeId);
+  if(local || !cand.date || !cand.time || !cand.dentist) return local;
+  try{
+    const q = `appointments?date=eq.${encodeURIComponent(cand.date)}&time=eq.${encodeURIComponent(cand.time)}&select=id,date,time,dentist,status,branch`;
+    const rows = await Promise.race([_sbFetch(q,'GET'), new Promise(r=>setTimeout(()=>r(null),4000))]);
+    if(!Array.isArray(rows) || !rows.length) return null;
+    const cloud = {}; rows.forEach(r=>{ if(r && r.id) cloud[r.id] = Object.assign({}, r, {date: cleanDate(r.date)}); });
+    return _apptConflict(cloud, cand, excludeId);
+  }catch(e){ return null; }
+}
 
 async function addApt(){
   const pts = load(KEYS.patients);
   if(!Object.keys(pts).length){ toast('Add patients first!'); return; }
-  openModal('Schedule Appointment', aptForm(), ()=>{
+  openModal('Schedule Appointment', aptForm(), async ()=>{
     if(!fval('patient_id')){ toast('Select a patient'); return; }
     const apts = load(KEYS.appointments);
     const id   = nextId(apts,'A');
@@ -5123,7 +5138,8 @@ async function addApt(){
       patient_name: (_selPt||{}).name || '',   // v75.3
       branch: _saveBranch() || (_selPt && _selPt.branch) || _defaultBranch()};
     const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
-    const _clash = _apptConflict(apts, aptData, null);
+    if(window._aptSaving) return; window._aptSaving = true;
+    let _clash; try{ _clash = await _apptConflictLive(apts, aptData, null); } finally { window._aptSaving = false; }
     if(_clash){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
     apts[id] = aptData;
     save(KEYS.appointments, apts, id);
@@ -5271,7 +5287,7 @@ async function editApt(id){
     const newStatus = fval('status');
     const _cand = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),dentist:fval('dentist'),status:newStatus,branch:prev.branch||_saveBranch()|| _defaultBranch()};
     const _bad = _apptInvalid(apts, _cand, id); if(_bad){ toast('⚠️ '+_bad); return; }
-    const _clash = _apptConflict(apts, _cand, id);
+    const _clash = await _apptConflictLive(apts, _cand, id);
     if(_clash){ toast('⛔ '+(_cand.dentist||'Dentist')+' is already booked at '+_cand.time+' on '+_cand.date); return; }
     apts[id] = {...prev, patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:newStatus,notes:fval('notes'),

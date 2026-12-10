@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.2'; // v80.2: fix dashboard count-up stuck at 0
+const CACHE_VER = 'dental-city-clinic-v80.3'; // v80.3: double-booking check also asks the cloud
 const urlsToCache = [
   './',
   './index.html',
