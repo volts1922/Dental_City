@@ -3571,7 +3571,10 @@ async function saveModal(){
   if(!_modalSaveFn){ closeModal(); return; } // no save fn = close-only modal
   const fn = _modalSaveFn, gen = _modalGen;
   _modalSaveFn = null; // clear immediately to prevent double-save on rapid clicks
+  const _sb = document.getElementById('modalSave'); const _sbTxt = _sb ? _sb.textContent : '';
+  const _busy = setTimeout(()=>{ if(_sb){ _sb.disabled = true; _sb.textContent = '⏳ Checking…'; } }, 150); // v80.5: only if it takes a moment
   try{ await fn(); }catch(e){ toast('❌ Error: '+e.message); }
+  finally{ clearTimeout(_busy); if(_sb && _sb.textContent==='⏳ Checking…'){ _sb.disabled = false; _sb.textContent = _sbTxt; } }
   // v69.6: validation failed (popup still open, no new popup) → re-arm Save so the 2nd click doesn't just close it
   if(_modalSaveFn===null && gen===_modalGen && document.getElementById('overlay').classList.contains('show')) _modalSaveFn = fn;
 }
@@ -4596,7 +4599,7 @@ function _scheduleApptFor(patientId, procedureType, prefDate, prefTime){
     const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
     if(window._aptSaving) return; window._aptSaving = true;
     let _clash; try{ _clash = await _apptConflictLive(apts, aptData, null); } finally { window._aptSaving = false; }
-    if(_clash){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
+    if(_clash){ toast(_clashMsg(aptData, _clash, apts), 4500); return; }
     apts[aid] = aptData;
     save(KEYS.appointments, apts, aid);
     closeModal();
@@ -5091,6 +5094,22 @@ function _apptInvalid(apts, cand, excludeId){
   if(dup) return 'This patient already has an appointment at '+cand.time+' on '+cand.date;
   return null;
 }
+// v80.5: how long each procedure usually takes (minutes) — used to catch overlapping bookings.
+// Change these to match the clinic. Anything not listed = 30 minutes.
+const PROC_MINUTES = {
+  'Check-up / Consultation':30, 'Oral Prophylaxis / Cleaning':45, 'Scaling and Root Planing':60,
+  'Tooth Extraction (Simple)':30, 'Tooth Extraction (Surgical)':60, 'Tooth Filling (Composite)':45,
+  'Tooth Filling (Amalgam)':45, 'Root Canal Treatment':90, 'Crown (Porcelain)':60, 'Crown (Metal)':60,
+  'Crown (Zirconia)':60, 'Bridge':90, 'Dental Implant':120, 'Denture (Full)':60, 'Denture (Partial)':60,
+  'Braces (Metal)':90, 'Braces (Ceramic)':90, 'Braces Adjustment':30, 'Retainer':30, 'Teeth Whitening':60,
+  'Veneers':90, 'Bonding':45, 'Fluoride Treatment':15, 'Fissure Sealant':30, 'Space Maintainer':45,
+  'Gingivectomy':60, 'Apicoectomy':90, 'Jaw Surgery':120, 'TMJ Treatment':45, 'Night Guard / Mouthguard':30,
+  'Orthodontic Consultation':30, 'Pediatric Dentistry':30, 'Emergency / Pain Relief':30,
+  'X-Ray (Periapical)':15, 'X-Ray (Panoramic)':15, 'X-Ray (Bitewing)':15, 'Other':30
+};
+function _aptMinutes(type){ return PROC_MINUTES[type] || 30; }
+function _toMin(t){ const m = String(t||'').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1])*60 + (+m[2]) : null; }
+function _hhmm(min){ return String(Math.floor(min/60)%24).padStart(2,'0')+':'+String(min%60).padStart(2,'0'); }
 function _apptConflict(apts, cand, excludeId){
   const norm = s => (s||'').trim().toLowerCase();
   const realDentist = d => norm(d).replace(/^dr\.?\s*/,'').trim();
@@ -5103,22 +5122,30 @@ function _apptConflict(apts, cand, excludeId){
     const a = apts[xid];
     if(!a || skip(a.status)) continue;
     if(norm(a.branch)!==norm(cand.branch)) continue;
-    if(a.date!==cand.date || a.time!==cand.time) continue;
+    if(a.date!==cand.date) continue;
     if(realDentist(a.dentist)!==cd) continue;
-    return xid;
+    // v80.5: overlapping times clash too (10:00 for 60 min blocks a 10:30 booking)
+    const s1=_toMin(cand.time), s2=_toMin(a.time);
+    if(s1===null || s2===null){ if(a.time!==cand.time) continue; return xid; }
+    if(s1 < s2 + _aptMinutes(a.type) && s2 < s1 + _aptMinutes(cand.type)) return xid;
   }
   return null;
 }
 // v80.3: also check the cloud, so two devices can't book the same dentist + time
 // before they sync. Offline or slow (>4s) → falls back to this device's data only.
+function _clashMsg(cand, hitId, apts){
+  const a = (apts||{})[hitId] || (window._lastCloudApts||{})[hitId] || {};
+  const st = _toMin(a.time); const end = st===null ? '' : '–'+_hhmm(st+_aptMinutes(a.type));
+  return '⛔ '+(cand.dentist||'Dentist')+' is busy then — already booked '+(a.time||cand.time)+end+' on '+cand.date+(a.type?' ('+a.type+')':'');
+}
 async function _apptConflictLive(apts, cand, excludeId){
   const local = _apptConflict(apts, cand, excludeId);
   if(local || !cand.date || !cand.time || !cand.dentist) return local;
   try{
-    const q = `appointments?date=eq.${encodeURIComponent(cand.date)}&time=eq.${encodeURIComponent(cand.time)}&select=id,date,time,dentist,status,branch`;
+    const q = `appointments?date=eq.${encodeURIComponent(cand.date)}&select=id,date,time,dentist,status,branch,type`;
     const rows = await Promise.race([_sbFetch(q,'GET'), new Promise(r=>setTimeout(()=>r(null),4000))]);
     if(!Array.isArray(rows) || !rows.length) return null;
-    const cloud = {}; rows.forEach(r=>{ if(r && r.id) cloud[r.id] = Object.assign({}, r, {date: cleanDate(r.date)}); });
+    const cloud = {}; rows.forEach(r=>{ if(r && r.id) cloud[r.id] = Object.assign({}, r, {date: cleanDate(r.date)}); }); window._lastCloudApts = cloud;
     return _apptConflict(cloud, cand, excludeId);
   }catch(e){ return null; }
 }
@@ -5142,7 +5169,7 @@ async function addApt(){
     const _bad = _apptInvalid(apts, aptData, null); if(_bad){ toast('⚠️ '+_bad); return; }
     if(window._aptSaving) return; window._aptSaving = true;
     let _clash; try{ _clash = await _apptConflictLive(apts, aptData, null); } finally { window._aptSaving = false; }
-    if(_clash){ toast('⛔ '+(aptData.dentist||'Dentist')+' is already booked at '+aptData.time+' on '+aptData.date); return; }
+    if(_clash){ toast(_clashMsg(aptData, _clash, apts), 4500); return; }
     apts[id] = aptData;
     save(KEYS.appointments, apts, id);
     closeModal();
@@ -5287,10 +5314,10 @@ async function editApt(id){
     if(!fval('patient_id')){ toast('Select a patient'); return; }
     if(!(await _checkCloudVersion('appointments', id, prev))) return;
     const newStatus = fval('status');
-    const _cand = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),dentist:fval('dentist'),status:newStatus,branch:prev.branch||_saveBranch()|| _defaultBranch()};
+    const _cand = {patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),dentist:fval('dentist'),type:fval('type'),status:newStatus,branch:prev.branch||_saveBranch()|| _defaultBranch()};
     const _bad = _apptInvalid(apts, _cand, id); if(_bad){ toast('⚠️ '+_bad); return; }
     const _clash = await _apptConflictLive(apts, _cand, id);
-    if(_clash){ toast('⛔ '+(_cand.dentist||'Dentist')+' is already booked at '+_cand.time+' on '+_cand.date); return; }
+    if(_clash){ toast(_clashMsg(_cand, _clash, apts), 4500); return; }
     apts[id] = {...prev, patient_id:fval('patient_id'),date:fval('date'),time:fval('time'),
       dentist:fval('dentist'),type:fval('type'),status:newStatus,notes:fval('notes'),
       patient_name: (load(KEYS.patients)[fval('patient_id')]||{}).name || prev.patient_name || '',   // v75.3

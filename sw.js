@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.4'; // v80.4: sidebar backup & account options folded
+const CACHE_VER = 'dental-city-clinic-v80.5'; // v80.5: appointment lengths (overlap clash) + Save shows Checking…
 const urlsToCache = [
   './',
   './index.html',
