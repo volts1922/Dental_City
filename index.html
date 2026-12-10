@@ -515,7 +515,8 @@ select.form-control{
   </div>
   <div class="nav" id="nav"></div>
   <div class="sidebar-footer">
-    <div class="staff-hide" style="margin-bottom:8px;font-size:11px;color:rgba(255,255,255,0.5)">Data Backup</div>
+    <button type="button" id="sbMoreBtn" onclick="const w=document.getElementById('sbMore');const o=w.style.display==='none';w.style.display=o?'block':'none';this.querySelector('span').textContent=o?'▾':'▸';" style="width:100%;display:flex;justify-content:space-between;align-items:center;background:none;border:none;padding:4px 2px;margin-bottom:6px;font-size:11px;font-weight:600;color:rgba(255,255,255,0.6);cursor:pointer;letter-spacing:.3px">⚙️ Backup &amp; Account <span>▸</span></button>
+    <div id="sbMore" style="display:none">
     <button onclick="exportBackup()" style="width:100%;padding:7px;background:var(--teal);color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">💾 Export Backup</button>
     <label style="width:100%;padding:7px;background:#2A7FBF;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;display:block;text-align:center;box-sizing:border-box;margin-bottom:6px;">
       📂 Import Backup
@@ -524,6 +525,7 @@ select.form-control{
     <button onclick="(isAdmin()||isOwner())&&changePassword()" id="changePwBtnSidebar" class="changePwBtn" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">🔑 Change Password</button>
     <button class="staff-hide" onclick="changeDisplayName()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">😊 Change Display Name</button>
     <button class="staff-hide" onclick="changeUsername()" style="width:100%;padding:7px;background:#374151;color:#fff;border:none;border-radius:7px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:6px;">✏️ Change Username</button>
+    </div>
     <div style="border-top:1px solid rgba(255,255,255,0.1);margin:10px 0 8px"></div>
     <button onclick="doLogout()" style="width:100%;padding:10px;background:rgba(220,38,38,0.15);
       color:#FCA5A5;border:1px solid rgba(220,38,38,0.3);border-radius:8px;

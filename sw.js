@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.3'; // v80.3: double-booking check also asks the cloud
+const CACHE_VER = 'dental-city-clinic-v80.4'; // v80.4: sidebar backup & account options folded
 const urlsToCache = [
   './',
   './index.html',
