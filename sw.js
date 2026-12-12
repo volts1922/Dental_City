@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v81.2'; // v81.2: Senior/PWD = VAT removed then 20% on VAT branches, SC/PWD ID required
+const CACHE_VER = 'dental-city-clinic-v81.3'; // v81.3: server refusals (double booking, bill rules) shown to the user
 const urlsToCache = [
   './',
   './index.html',
