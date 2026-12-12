@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v81.5'; // v81.5: card-link renewal, branches list, dead code removed
+const CACHE_VER = 'dental-city-clinic-v81.6'; // v81.6: BIR save never touches the invoice counter
 const urlsToCache = [
   './',
   './index.html',

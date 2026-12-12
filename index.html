@@ -6579,14 +6579,14 @@ async function birSave(){
   const data = { mode:g('mode')||'ar', doc_title:g('doc_title'), registered_name:g('registered_name'), business_style:g('business_style'),
     address:g('address'), tin:g('tin'), vat:g('vat')||'nonvat', atp_ptu:old.atp_ptu||'', serial_prefix:old.serial_prefix||'',
     serial_digits:old.serial_digits||'', serial_from:old.serial_from||'', serial_to:old.serial_to||'', footer:old.footer||'' };
-  const next = old.next_serial || 1;
   if(data.mode==='invoice' && (!data.tin || !data.registered_name)){ toast('Invoice mode needs the TIN and registered name'); return; }
   if(data.mode==='invoice' && old.mode!=='invoice' &&
      !(await _confirm(`Switch ${b} to printing BIR invoices?\n\nOnly do this once the accountant confirms the branch's registration (TIN, ATP/PTU).`, {icon:'🧾', ok:'Switch'}))) return;
   try{
-    await _sbFetch('bir_settings?on_conflict=id','POST',[{ id:b, data:JSON.stringify(data), next_serial:next, updated_at:new Date().toISOString() }]);
+    // v81.6: the invoice counter is never sent from here — only the server moves it
+    await _sbFetch('bir_settings?on_conflict=id','POST',[{ id:b, data:JSON.stringify(data), updated_at:new Date().toISOString() }]);
     await _pullBir();
-    _auditLog('UPDATE','bir_settings',b,`BIR settings saved (${data.mode==='invoice'?'Invoice':'Acknowledgment Receipt'}, next no. ${next})`);
+    _auditLog('UPDATE','bir_settings',b,`BIR settings saved (${data.mode==='invoice'?'Invoice':'Acknowledgment Receipt'})`);
     toast('✅ BIR settings saved for '+b);
     birFill();
   }catch(e){ toast('❌ '+e.message); }
