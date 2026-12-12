@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v81.1'; // v81.1: BIR / Receipts settings per branch (AR or Invoice, TIN, VAT, serials)
+const CACHE_VER = 'dental-city-clinic-v81.2'; // v81.2: Senior/PWD = VAT removed then 20% on VAT branches, SC/PWD ID required
 const urlsToCache = [
   './',
   './index.html',

@@ -1062,7 +1062,7 @@ const _SB_COLS = {
   patients:     ['id','name','age','gender','contact','email','address','medical_history','allergies','branch','photo','philhealth_has','philhealth_member_id','archived_at','updated_at'], // v80.8: archived_at
   appointments: ['id','patient_id','patient_name','date','time','dentist','type','status','branch','notes','queue_status','queue_no','arrived_at','finished_at','updated_at'],
   treatments:   ['id','patient_id','patient_name','date','procedure_name','tooth','dentist','cost','notes','branch','bill_id','updated_at'],
-  billing:      ['id','patient_id','patient_name','date','services','amount','paid','payment_method','status','branch','notes','payments','discount_type','discount_pct','discounted_amount','hmo_provider','hmo_card','philhealth_eligible','philhealth_covers','philhealth_patient','updated_at'],
+  billing:      ['id','patient_id','patient_name','date','services','amount','paid','payment_method','status','branch','notes','payments','discount_type','discount_pct','discounted_amount','discount_id','hmo_provider','hmo_card','philhealth_eligible','philhealth_covers','philhealth_patient','updated_at'],
   inventory:    ['id','name','category','quantity','unit','reorder','unit_cost','supplier','expiry','branch','updated_at'], // v69.5: inventory is branch-scoped (db-proxy v11)
   accounts:     ['id','name','role','branch','lastlogin','createdat','forcepasswordchange'],
   philhealth_claims: ['id','billing_id','patient_id','patient_name','member_id','claim_amount','total_amount','patient_share','status','created_date','branch','updated_at'],
@@ -3725,11 +3725,17 @@ function _readBillForm(){
   const amount = parseFloat(fval('amount'));
   if(isNaN(amount) || amount < 0){ toast('Total amount must be 0 or more'); return null; }
   const discType = fval('discount_type');
-  let pct = 0;
-  if(discType==='senior'||discType==='pwd') pct = 20;
-  else if(discType==='custom'||discType==='hmo') pct = parseFloat(fval('discount_pct')||0);
-  if(isNaN(pct) || pct<0 || pct>100){ toast('Discount % must be between 0 and 100'); return null; }
-  const net  = _money(amount - amount*(pct/100));   // never trust the hidden field
+  let pct = 0, net;
+  const scpwd = discType==='senior'||discType==='pwd';
+  if(scpwd){
+    if(!fval('discount_id')){ toast('Enter the Senior Citizen / PWD ID number'); return null; }
+    net = _scpwdNet(amount, _billFormBranch());                      // v81.2: VAT-exempt + 20% on VAT branches
+    pct = amount>0 ? Math.round((1 - net/amount)*10000)/100 : 20;
+  } else {
+    if(discType==='custom'||discType==='hmo') pct = parseFloat(fval('discount_pct')||0);
+    if(isNaN(pct) || pct<0 || pct>100){ toast('Discount % must be between 0 and 100'); return null; }
+    net = _money(amount - amount*(pct/100));   // never trust the hidden field
+  }
   const paid = parseFloat(fval('paid')||0);
   if(isNaN(paid) || paid < 0){ toast('Amount paid must be 0 or more'); return null; }
   if(paid > net + 0.005){ toast('Amount paid ('+fmt(paid)+') cannot exceed the net bill ('+fmt(net)+')'); return null; }
@@ -3738,6 +3744,7 @@ function _readBillForm(){
   const phCovers = phOn ? Math.round(amount*0.71) : 0;
   return { patient_id:fval('patient_id'), date:fval('date'), services:fval('services'),
     amount:String(_money(amount)), discounted_amount:net, discount_type:discType, discount_pct:pct,
+    discount_id: scpwd ? fval('discount_id') : '',
     hmo_provider:fval('hmo_provider')||'', hmo_card:fval('hmo_card')||'',
     paid:String(_money(paid)), payment_method:fval('payment_method'), notes:fval('notes'),
     philhealth_eligible: phOn, philhealth_covers: phCovers, philhealth_patient: phOn ? _money(amount-phCovers) : 0 };
@@ -3800,6 +3807,14 @@ function _wireTxForm(){
   fill(false);
 }
 // bill form: one clear summary line + "Paid in full"
+// v81.2: Senior Citizen / PWD = 20% off; on a VAT-registered branch the 12% VAT is removed first
+// (price ÷ 1.12 × 0.80). The branch's tax type comes from BIR / Receipts settings.
+function _billFormBranch(){
+  return (document.getElementById('f_bill_branch')?.value) || _saveBranch() ||
+    ((load(KEYS.patients)||{})[document.getElementById('f_patient_id')?.value]||{}).branch || _defaultBranch();
+}
+function _isVatBranch(branch){ return ((_birFor(branch)||{}).vat) === 'vat'; }
+function _scpwdNet(amount, branch){ const a = _money(amount); return _money(_isVatBranch(branch) ? a/1.12*0.8 : a*0.8); }
 function _billSummary(){
   const el = document.getElementById('bill_summary'); if(!el) return;
   const amt  = _money(document.getElementById('f_amount')?.value);
@@ -6061,8 +6076,8 @@ function billForm(d={}){
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
         <select class="form-control" id="f_discount_type" onchange="applyBillDiscount()">
           <option value="">No Discount</option>
-          <option value="senior"${d.discount_type==='senior'?' selected':''}>👴 Senior Citizen (20%)</option>
-          <option value="pwd"${d.discount_type==='pwd'?' selected':''}>♿ PWD (20%)</option>
+          <option value="senior"${d.discount_type==='senior'?' selected':''}>👴 Senior Citizen (20% + VAT-exempt)</option>
+          <option value="pwd"${d.discount_type==='pwd'?' selected':''}>♿ PWD (20% + VAT-exempt)</option>
           <option value="hmo"${d.discount_type==='hmo'?' selected':''}>🏥 HMO / PhilHealth</option>
           <option value="custom"${d.discount_type==='custom'?' selected':''}>✏️ Custom %</option>
         </select>
@@ -6078,6 +6093,10 @@ function billForm(d={}){
         </select>
         <input class="form-control" id="f_hmo_card" type="text" value="${d.hmo_card||''}" placeholder="Card / Member ID (optional)">
       </div>
+      <div id="f_scpwd_row" style="display:${(d.discount_type==='senior'||d.discount_type==='pwd')?'block':'none'}">
+        <input class="form-control" id="f_discount_id" type="text" value="${_esc(d.discount_id||'')}" placeholder="Senior Citizen / PWD ID No. (required)">
+      </div>
+      <input type="hidden" id="f_bill_branch" value="${_esc(d.branch||'')}">
       <div id="f_discount_preview" style="font-size:12px;color:var(--green);font-weight:700;margin-top:5px"></div>
     </div>
     </details>
@@ -6136,16 +6155,20 @@ function applyBillDiscount(){
   if(pctEl) pctEl.style.display = (type==='custom'||type==='hmo') ? 'block' : 'none';
   if(hmoRow) hmoRow.style.display = type==='hmo' ? 'block' : 'none';
 
-  let pct = 0;
-  if(type==='senior' || type==='pwd'){ pct=20; if(pctEl) pctEl.value=20; }
-  else if(type==='custom'||type==='hmo'){ pct=parseFloat(pctEl?.value||0); }
-
-  const disc = amt * (pct/100);
-  const final = Math.max(0, amt - disc);
+  const idRow = document.getElementById('f_scpwd_row');
+  if(idRow) idRow.style.display = (type==='senior'||type==='pwd') ? 'block' : 'none';
+  let pct = 0, final = amt, vatNote = '';
+  if(type==='senior' || type==='pwd'){
+    const br = _billFormBranch(); final = _scpwdNet(amt, br);
+    pct = amt>0 ? Math.round((1 - final/amt)*10000)/100 : 20; if(pctEl) pctEl.value = pct;
+    vatNote = _isVatBranch(br) ? ' — VAT removed, then 20% off' : ' — 20% off (non-VAT branch)';
+  }
+  else if(type==='custom'||type==='hmo'){ pct=parseFloat(pctEl?.value||0); final = Math.max(0, amt - amt*(pct/100)); }
+  const disc = Math.max(0, amt - final);
   if(discEl) discEl.value = final.toFixed(2);
   if(prev){
-    prev.textContent = pct>0
-      ? `Discount: ₱${disc.toFixed(2)} (${pct}%) → Net: ₱${final.toFixed(2)}`
+    prev.textContent = disc>0
+      ? `Discount: ₱${disc.toFixed(2)} → Net: ₱${final.toFixed(2)}${vatNote}`
       : '';
   }
 }
@@ -6468,7 +6491,7 @@ async function printReceipt(id){
   <div class="divider"></div>
   <div class="row"><span>Total Amount:</span><span>${fmt(amt)}</span></div>
   ${D.vat ? (D.vat.exempt!=null ? `<div class="row"><span>VAT-Exempt Sale:</span><span>${fmt(D.vat.exempt)}</span></div>` : `<div class="row"><span>VATable Sales:</span><span>${fmt(D.vat.vatable)}</span></div><div class="row"><span>VAT (12%):</span><span>${fmt(D.vat.vatAmt)}</span></div>`) : ''}
-  ${D.invoice && D.scpwd ? `<div class="row"><span>SC/PWD ID No:</span><span>________</span></div><div class="row"><span>Signature:</span><span>________</span></div>` : ''}
+  ${D.scpwd ? `<div class="row"><span>SC/PWD ID No:</span><span>${_esc(b.discount_id||'________')}</span></div><div class="row"><span>Signature:</span><span>________</span></div>` : ''}
   <div class="row"><span>Amount Paid:</span><span>${fmt(paid)}</span></div>
   <div class="row"><span>Payment:</span><span>${_esc(b.payment_method||'Cash')}</span></div>
   <div class="divider"></div>
@@ -6508,7 +6531,8 @@ async function _pullBir(){
 // What to print at the top of a receipt / invoice for this bill
 async function _birDocInfo(b, id){
   const s = _birFor(b.branch);
-  const base = { invoice:false, title:'ACKNOWLEDGMENT RECEIPT', note:'Not valid as a BIR invoice', noLabel:'AR No', no:id, seller:[], footer:[], vat:null };
+  const base = { invoice:false, title:'ACKNOWLEDGMENT RECEIPT', note:'Not valid as a BIR invoice', noLabel:'AR No', no:id, seller:[], footer:[], vat:null,
+    scpwd: b.discount_type==='senior' || b.discount_type==='pwd' };
   if(!s || s.mode!=='invoice') return base;
   let no = b.invoice_no;
   if(!no){
@@ -6704,7 +6728,7 @@ async function printInvoice(id){
     <div class="totals">
       <div class="total-row"><span>Subtotal</span><span>${fmt(amt)}</span></div>
       ${D.vat ? (D.vat.exempt!=null ? `<div class="total-row"><span>VAT-Exempt Sale</span><span>${fmt(D.vat.exempt)}</span></div>` : `<div class="total-row"><span>VATable Sales</span><span>${fmt(D.vat.vatable)}</span></div><div class="total-row"><span>VAT (12%)</span><span>${fmt(D.vat.vatAmt)}</span></div>`) : ''}
-      ${D.invoice && D.scpwd ? `<div class="total-row"><span>SC/PWD ID No. / Signature</span><span>______________</span></div>` : ''}
+      ${D.scpwd ? `<div class="total-row"><span>SC/PWD ID No.</span><span>${_esc(b.discount_id||'______________')}</span></div><div class="total-row"><span>Signature</span><span>______________</span></div>` : ''}
       <div class="thin-divider"></div>
       <div class="total-row"><span>Amount Paid</span><span style="color:#16A34A">${fmt(paid)}</span></div>
       <div class="grand-total"><span>BALANCE DUE</span><span>${fmt(bal)}</span></div>
