@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v81.0'; // v81.0: receipts relabeled Acknowledgment Receipt (not a BIR invoice)
+const CACHE_VER = 'dental-city-clinic-v81.1'; // v81.1: BIR / Receipts settings per branch (AR or Invoice, TIN, VAT, serials)
 const urlsToCache = [
   './',
   './index.html',

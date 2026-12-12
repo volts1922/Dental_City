@@ -1272,6 +1272,7 @@ async function syncFromCloud(){
       }
     }
     try{ await _pullCharts(); }catch(e){}   // v80.9
+    try{ await _pullBir(); }catch(e){}      // v81.1
     await _pullAccountsFromCloud();
     // Count total records synced
     const totalRecords = ['patients','appointments','treatments','billing','inventory']
@@ -1300,6 +1301,7 @@ async function smartRefresh(btn, silent=false){
       if(data!==null) DB.set('dc_default_'+t, data);
     }
     try{ await _pullCharts(); }catch(e){}   // v80.9
+    try{ await _pullBir(); }catch(e){}      // v81.1
     if(!silent){ _showSyncBar('✅ Synced & Refreshed!','#16A34A'); setTimeout(_hideSyncBar, 2500); }
     try{ window[currentFn] && window[currentFn](); }catch(e){}
   }catch(e){
@@ -2869,6 +2871,7 @@ function showSettings(){
       </div>
 
       <div style="display:flex;flex-direction:column;gap:16px">
+        ${birSettingsCard()}
         <!-- Supabase Config — Owner only -->
         ${isOwner() ? `
         <div style="background:#fff;border-radius:var(--radius);padding:24px;box-shadow:var(--shadow);border:1px solid var(--border)">
@@ -2934,6 +2937,7 @@ function showSettings(){
     </div>`}`;
 
   updateSettingsPreview();
+  try{ birFill(); }catch(e){}   // v81.1
   document.getElementById('cs_name').addEventListener('input', updateSettingsPreview);
   document.getElementById('cs_tagline').addEventListener('input', updateSettingsPreview);
   document.getElementById('cs_phone').addEventListener('input', updateSettingsPreview);
@@ -6436,24 +6440,26 @@ function exportBilling(){
 }
 
 // ── PRINT RECEIPT (Thermal - 80mm) ────────────────────────────────────────────
-function printReceipt(id){
+async function printReceipt(id){
   const bil=load(KEYS.billing), pts=load(KEYS.patients);
   const b=bil[id], pname=pName(b,pts);
+  let D; try{ D = await _birDocInfo(b, id); }catch(e){ toast('❌ '+e.message); return; }   // v81.1
   const amt=_billNet(b), paid=parseFloat(b.paid||0), bal=amt-paid;
   const cl=getClinic();
   const payments = b.payments||[];
   const payRows = payments.length
     ? payments.map((p,i)=>`<div class="row"><span>#${i+1} ${_esc(p.date)} (${_esc(p.method||'Cash')})</span><span>${fmt(parseFloat(p.amount||0))}</span></div>`).join('')
     : '';
-  _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Acknowledgment Receipt-${id}</title><style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Courier New',monospace;font-size:12px;width:80mm;padding:8px;}.center{text-align:center;}.bold{font-weight:bold;}.large{font-size:15px;}.divider{border-top:1px dashed #000;margin:6px 0;}.row{display:flex;justify-content:space-between;margin:3px 0;}.total-row{display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin:4px 0;}.footer{text-align:center;margin-top:10px;font-size:11px;}.toolbar{position:sticky;bottom:0;background:#fff;border-top:2px solid #E2EBF4;padding:14px;text-align:center;box-shadow:0 -4px 12px rgba(0,0,0,0.08);margin-top:16px;}@media print{body{width:80mm;}.toolbar{display:none!important;}@page{size:80mm auto;margin:0;}}</style></head><body>
+  _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${_esc(D.title)}-${_esc(D.no)}</title><style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Courier New',monospace;font-size:12px;width:80mm;padding:8px;}.center{text-align:center;}.bold{font-weight:bold;}.large{font-size:15px;}.divider{border-top:1px dashed #000;margin:6px 0;}.row{display:flex;justify-content:space-between;margin:3px 0;}.total-row{display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin:4px 0;}.footer{text-align:center;margin-top:10px;font-size:11px;}.toolbar{position:sticky;bottom:0;background:#fff;border-top:2px solid #E2EBF4;padding:14px;text-align:center;box-shadow:0 -4px 12px rgba(0,0,0,0.08);margin-top:16px;}@media print{body{width:80mm;}.toolbar{display:none!important;}@page{size:80mm auto;margin:0;}}</style></head><body>
   <div class="center" style="margin-bottom:6px"><img src="${_DC_LOGO_RECEIPT}" style="width:120px;height:auto" crossorigin="anonymous"></div>
   ${cl.tagline?`<div class="center" style="font-size:11px">${cl.tagline}</div>`:''}
   ${cl.address?`<div class="center" style="font-size:10px">${cl.address}</div>`:''}
   ${cl.phone?`<div class="center" style="font-size:10px">📞 ${cl.phone}</div>`:''}
-  <div class="center" style="font-weight:bold">ACKNOWLEDGMENT RECEIPT</div>
-  <div class="center" style="font-size:9px">Not valid as a BIR invoice</div>
+  ${D.seller.map(x=>`<div class="center" style="font-size:10px">${_esc(x)}</div>`).join('')}
+  <div class="center" style="font-weight:bold">${_esc(D.title)}</div>
+  <div class="center" style="font-size:9px">${_esc(D.note)}</div>
   <div class="divider"></div>
-  <div class="row"><span>AR No:</span><span>${id}</span></div>
+  <div class="row"><span>${D.noLabel}:</span><span>${_esc(D.no)}</span></div>
   <div class="row"><span>Date:</span><span>${_esc(b.date)}</span></div>
   <div class="row"><span>Patient:</span><span>${_esc(pname)}</span></div>
   <div class="divider"></div>
@@ -6461,6 +6467,8 @@ function printReceipt(id){
   <div style="margin:3px 0 6px">${_esc(b.services||'—')}</div>
   <div class="divider"></div>
   <div class="row"><span>Total Amount:</span><span>${fmt(amt)}</span></div>
+  ${D.vat ? (D.vat.exempt!=null ? `<div class="row"><span>VAT-Exempt Sale:</span><span>${fmt(D.vat.exempt)}</span></div>` : `<div class="row"><span>VATable Sales:</span><span>${fmt(D.vat.vatable)}</span></div><div class="row"><span>VAT (12%):</span><span>${fmt(D.vat.vatAmt)}</span></div>`) : ''}
+  ${D.invoice && D.scpwd ? `<div class="row"><span>SC/PWD ID No:</span><span>________</span></div><div class="row"><span>Signature:</span><span>________</span></div>` : ''}
   <div class="row"><span>Amount Paid:</span><span>${fmt(paid)}</span></div>
   <div class="row"><span>Payment:</span><span>${_esc(b.payment_method||'Cash')}</span></div>
   <div class="divider"></div>
@@ -6473,6 +6481,7 @@ function printReceipt(id){
   <div style="text-align:center;font-weight:bold;margin:4px 0">STATUS: ${b.status||'Unpaid'}</div>
   <div class="divider"></div>
   <div class="footer">Thank you for trusting us<br>with your dental health! 😊</div>
+  ${D.footer.length ? `<div class="footer" style="margin-top:6px;font-size:9px">${D.footer.map(x=>_esc(x)).join('<br>')}</div>` : ''}
   <div class="footer" style="margin-top:6px">--- ${new Date().toLocaleString('en-PH')} ---</div>
   <div class="toolbar">
     <div style="font-size:11px;color:#6B84A0;margin-bottom:10px">👁 Preview — check receipt above then print</div>
@@ -6482,11 +6491,125 @@ function printReceipt(id){
   </body></html>`);
 }
 
+// ═══ v81.1: BIR / receipt settings (per branch, kept in the cloud) ═══════════════════
+// mode 'ar'  → Acknowledgment Receipt, "Not valid as a BIR invoice" (default)
+// mode 'invoice' → Invoice with the branch's TIN / VAT status / ATP-PTU and a serial
+//   number handed out once per bill by the server (Owner can edit the next number by hand).
+const _BIR_KEY = 'dc_bir_cache';
+function _birAll(){ try{ return JSON.parse(localStorage.getItem(_BIR_KEY)||'{}'); }catch(e){ return {}; } }
+function _birFor(branch){ return _birAll()[branch||''] || null; }
+async function _pullBir(){
+  const rows = await _sbFetchAll('bir_settings?select=*');
+  if(!Array.isArray(rows)) return;
+  const all = {};
+  rows.forEach(r=>{ let d={}; try{ d = JSON.parse(r.data||'{}'); }catch(e){} all[r.id] = Object.assign(d, {next_serial: r.next_serial}); });
+  localStorage.setItem(_BIR_KEY, JSON.stringify(all));
+}
+// What to print at the top of a receipt / invoice for this bill
+async function _birDocInfo(b, id){
+  const s = _birFor(b.branch);
+  const base = { invoice:false, title:'ACKNOWLEDGMENT RECEIPT', note:'Not valid as a BIR invoice', noLabel:'AR No', no:id, seller:[], footer:[], vat:null };
+  if(!s || s.mode!=='invoice') return base;
+  let no = b.invoice_no;
+  if(!no){
+    const r = await _proxyAction('assign_invoice_no', {bill_id:id});   // throws with a readable message
+    no = r.invoice_no;
+    const bil = load(KEYS.billing); if(bil[id]){ bil[id].invoice_no = no; DB.set(KEYS.billing, bil); }
+  }
+  const isVat = s.vat === 'vat';
+  const net = _billNet(b);
+  const scpwd = b.discount_type==='senior' || b.discount_type==='pwd';
+  let vat = null;
+  if(isVat){
+    vat = scpwd ? {exempt: net} : {vatable: _money(net/1.12), vatAmt: _money(net - net/1.12)};
+  }
+  return {
+    invoice:true, title:(s.doc_title||'INVOICE').toUpperCase(), noLabel:'Invoice No', no,
+    note: (isVat ? 'VAT REG. TIN: ' : 'NON-VAT REG. TIN: ') + (s.tin||'—'),
+    seller: [s.registered_name, s.business_style, s.address].filter(Boolean),
+    footer: [s.atp_ptu, ...(String(s.footer||'').split('\n'))].filter(x=>String(x||'').trim()),
+    vat, scpwd
+  };
+}
+function _birBranchList(){
+  const set = new Set(Object.keys(_birAll()));
+  Object.values(load(KEYS.patients)||{}).forEach(p=>{ if(p && p.branch) set.add(p.branch); });
+  Object.values(getAllAccounts()||{}).forEach(a=>{ if(a && a.branch) set.add(a.branch); });
+  if(getBranchName()) set.add(getBranchName());
+  return [...set].filter(Boolean).sort();
+}
+function birSettingsCard(){
+  if(!canSeeAllBranches()) return '';
+  const br = _birBranchList();
+  return `<div style="background:#fff;border-radius:var(--radius);padding:24px;box-shadow:var(--shadow);border:1px solid var(--border)">
+    <div style="font-family:var(--font-serif);font-size:17px;font-weight:500;margin-bottom:6px;color:var(--navy)">🧾 BIR / Receipts</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Per branch. Keep it on <b>Acknowledgment Receipt</b> until the accountant confirms the branch's BIR registration.</div>
+    <div class="form-group"><label class="form-label">Branch</label>
+      <select class="form-control" id="bir_branch" onchange="birFill()">${br.map(b=>`<option value="${_esc(b)}">${_esc(b)}</option>`).join('')}</select></div>
+    <div id="bir_form"></div>
+  </div>`;
+}
+function birFill(){
+  const el = document.getElementById('bir_form'); if(!el) return;
+  const b = document.getElementById('bir_branch')?.value || '';
+  const s = _birFor(b) || {};
+  const v = k => _esc(s[k]==null ? '' : s[k]);
+  const sel = (k, opts, def) => opts.map(([val,lab])=>`<option value="${val}"${(s[k]||def)===val?' selected':''}>${lab}</option>`).join('');
+  el.innerHTML = `
+    <div class="form-group"><label class="form-label">Printed document</label>
+      <select class="form-control" id="bir_mode">${sel('mode',[['ar','Acknowledgment Receipt (not a BIR invoice)'],['invoice','Invoice (BIR-registered)']],'ar')}</select></div>
+    <div class="form-group"><label class="form-label">Document title (invoice mode)</label><input class="form-control" id="bir_doc_title" value="${v('doc_title')}" placeholder="INVOICE"></div>
+    <div class="form-group"><label class="form-label">Registered name</label><input class="form-control" id="bir_registered_name" value="${v('registered_name')}" placeholder="As on the BIR Certificate of Registration"></div>
+    <div class="form-group"><label class="form-label">Business style</label><input class="form-control" id="bir_business_style" value="${v('business_style')}"></div>
+    <div class="form-group"><label class="form-label">Registered address</label><input class="form-control" id="bir_address" value="${v('address')}"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="form-group"><label class="form-label">TIN (with branch code)</label><input class="form-control" id="bir_tin" value="${v('tin')}" placeholder="000-000-000-00000"></div>
+      <div class="form-group"><label class="form-label">Tax type</label><select class="form-control" id="bir_vat">${sel('vat',[['nonvat','Non-VAT'],['vat','VAT-registered']],'nonvat')}</select></div>
+    </div>
+    <div class="form-group"><label class="form-label">ATP / PTU / AC details</label><input class="form-control" id="bir_atp_ptu" value="${v('atp_ptu')}" placeholder="e.g. PTU No. … Date issued …"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+      <div class="form-group"><label class="form-label">Number prefix</label><input class="form-control" id="bir_serial_prefix" value="${v('serial_prefix')}" placeholder="e.g. PRM-"></div>
+      <div class="form-group"><label class="form-label">Digits</label><input class="form-control" id="bir_serial_digits" type="number" min="1" max="12" value="${v('serial_digits')||6}"></div>
+      <div class="form-group"><label class="form-label">Next invoice no.</label><input class="form-control" id="bir_next_serial" type="number" min="1" value="${s.next_serial||1}"></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="form-group"><label class="form-label">Serial range from</label><input class="form-control" id="bir_serial_from" type="number" min="1" value="${v('serial_from')}"></div>
+      <div class="form-group"><label class="form-label">Serial range to</label><input class="form-control" id="bir_serial_to" type="number" min="1" value="${v('serial_to')}"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Footer text (exact wording from the accountant)</label>
+      <textarea class="form-control" id="bir_footer" rows="3">${v('footer')}</textarea></div>
+    <button class="btn btn-primary" style="width:100%;justify-content:center;padding:12px" onclick="birSave()">💾 Save BIR settings</button>`;
+}
+async function birSave(){
+  const b = document.getElementById('bir_branch')?.value || '';
+  if(!b){ toast('Pick a branch'); return; }
+  const g = id => (document.getElementById('bir_'+id)?.value||'').trim();
+  const data = { mode:g('mode')||'ar', doc_title:g('doc_title'), registered_name:g('registered_name'), business_style:g('business_style'),
+    address:g('address'), tin:g('tin'), vat:g('vat')||'nonvat', atp_ptu:g('atp_ptu'), serial_prefix:g('serial_prefix'),
+    serial_digits:g('serial_digits'), serial_from:g('serial_from'), serial_to:g('serial_to'), footer:(document.getElementById('bir_footer')?.value||'').trim() };
+  const next = parseInt(g('next_serial'),10);
+  if(!(next>=1)){ toast('Next invoice no. must be 1 or more'); return; }
+  if(data.mode==='invoice' && (!data.tin || !data.registered_name)){ toast('Invoice mode needs the TIN and registered name'); return; }
+  const old = _birFor(b) || {};
+  if(old.next_serial && next !== old.next_serial &&
+     !(await _confirm(`Change the next invoice number for ${b} from ${old.next_serial} to ${next}?\n\nInvoice numbers must not repeat or skip without the accountant's OK.`, {icon:'🧾', ok:'Change'}))) return;
+  if(data.mode==='invoice' && old.mode!=='invoice' &&
+     !(await _confirm(`Switch ${b} to printing BIR invoices?\n\nOnly do this once the accountant confirms the branch's registration (TIN, ATP/PTU).`, {icon:'🧾', ok:'Switch'}))) return;
+  try{
+    await _sbFetch('bir_settings?on_conflict=id','POST',[{ id:b, data:JSON.stringify(data), next_serial:next, updated_at:new Date().toISOString() }]);
+    await _pullBir();
+    _auditLog('UPDATE','bir_settings',b,`BIR settings saved (${data.mode==='invoice'?'Invoice':'Acknowledgment Receipt'}, next no. ${next})`);
+    toast('✅ BIR settings saved for '+b);
+    birFill();
+  }catch(e){ toast('❌ '+e.message); }
+}
+
 // ── PRINT INVOICE (A4) ────────────────────────────────────────────────────────
-function printInvoice(id){
+async function printInvoice(id){
   const bil  = load(KEYS.billing);
   const pts  = load(KEYS.patients);
   const b    = bil[id];
+  let D; try{ D = await _birDocInfo(b, id); }catch(e){ toast('❌ '+e.message); return; }   // v81.1
   const p    = pts[b.patient_id] || {};
   const pname_inv = pName(b, pts);
   const amt  = _billNet(b);
@@ -6497,7 +6620,7 @@ function printInvoice(id){
   const cl=getClinic();
   _openPrint(`<!DOCTYPE html><html><head>
   <meta charset="UTF-8">
-  <title>Acknowledgment Receipt - ${id}</title>
+  <title>${_esc(D.title)} - ${_esc(D.no)}</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
     body { font-family: Arial, sans-serif; font-size: 13px; color: #1A2535; padding: 40px; }
@@ -6537,11 +6660,12 @@ function printInvoice(id){
         ${cl.address?`<div class="clinic-sub" style="margin-top:2px">${cl.address}</div>`:''}
         ${cl.phone?`<div class="clinic-sub">📞 ${cl.phone}</div>`:''}
         ${cl.email?`<div class="clinic-sub">✉️ ${cl.email}</div>`:''}
+        ${D.seller.map(x=>`<div class="clinic-sub" style="font-weight:bold">${_esc(x)}</div>`).join('')}
       </div>
       <div>
-        <div class="invoice-title">ACKNOWLEDGMENT RECEIPT</div>
-        <div class="invoice-meta" style="font-weight:bold">Not valid as a BIR invoice</div>
-        <div class="invoice-meta">AR No: ${id}</div>
+        <div class="invoice-title">${_esc(D.title)}</div>
+        <div class="invoice-meta" style="font-weight:bold">${_esc(D.note)}</div>
+        <div class="invoice-meta">${D.noLabel}: ${_esc(D.no)}</div>
         <div class="invoice-meta">Date: ${b.date}</div>
         <div class="invoice-meta" style="margin-top:8px">
           <span class="status-badge ${(b.status||'').toLowerCase()}">${b.status||'Unpaid'}</span>
@@ -6579,6 +6703,8 @@ function printInvoice(id){
 
     <div class="totals">
       <div class="total-row"><span>Subtotal</span><span>${fmt(amt)}</span></div>
+      ${D.vat ? (D.vat.exempt!=null ? `<div class="total-row"><span>VAT-Exempt Sale</span><span>${fmt(D.vat.exempt)}</span></div>` : `<div class="total-row"><span>VATable Sales</span><span>${fmt(D.vat.vatable)}</span></div><div class="total-row"><span>VAT (12%)</span><span>${fmt(D.vat.vatAmt)}</span></div>`) : ''}
+      ${D.invoice && D.scpwd ? `<div class="total-row"><span>SC/PWD ID No. / Signature</span><span>______________</span></div>` : ''}
       <div class="thin-divider"></div>
       <div class="total-row"><span>Amount Paid</span><span style="color:#16A34A">${fmt(paid)}</span></div>
       <div class="grand-total"><span>BALANCE DUE</span><span>${fmt(bal)}</span></div>
@@ -6587,10 +6713,11 @@ function printInvoice(id){
     <div class="footer">
       Thank you for choosing ${cl.name}! We care about your smile. 😊<br>
       ${cl.phone ? `📞 ${cl.phone}` : ''} ${cl.email ? `&nbsp;·&nbsp; ✉️ ${cl.email}` : ''}<br>
+      ${D.footer.length ? D.footer.map(x=>_esc(x)).join('<br>')+'<br>' : ''}
       Generated: ${new Date().toLocaleString('en-PH')}
     </div>
     <div class="no-print" style="position:sticky;bottom:0;text-align:center;padding:16px;background:#fff;border-top:2px solid #E2EBF4;box-shadow:0 -4px 12px rgba(0,0,0,0.08);margin-top:24px;">
-      <div style="font-size:12px;color:#6B84A0;margin-bottom:10px">👁 Preview — review the acknowledgment receipt above then print</div>
+      <div style="font-size:12px;color:#6B84A0;margin-bottom:10px">👁 Preview — review the document above then print</div>
       <button onclick="window.print()" style="background:#0B3D6E;color:#fff;border:none;padding:12px 32px;border-radius:8px;font-size:15px;font-weight:bold;cursor:pointer;margin-right:8px">🖨 Print Invoice</button>
       <button onclick="window.close()" style="background:#F1F5F9;color:#374151;border:1.5px solid #E2EBF4;padding:12px 18px;border-radius:8px;font-size:14px;cursor:pointer">✕ Close</button>
     </div>
