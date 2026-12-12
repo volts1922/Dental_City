@@ -6597,33 +6597,19 @@ function birFill(){
       <div class="form-group"><label class="form-label">TIN (with branch code)</label><input class="form-control" id="bir_tin" value="${v('tin')}" placeholder="000-000-000-00000"></div>
       <div class="form-group"><label class="form-label">Tax type</label><select class="form-control" id="bir_vat">${sel('vat',[['nonvat','Non-VAT'],['vat','VAT-registered']],'nonvat')}</select></div>
     </div>
-    <div class="form-group"><label class="form-label">ATP / PTU / AC details</label><input class="form-control" id="bir_atp_ptu" value="${v('atp_ptu')}" placeholder="e.g. PTU No. … Date issued …"></div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
-      <div class="form-group"><label class="form-label">Number prefix</label><input class="form-control" id="bir_serial_prefix" value="${v('serial_prefix')}" placeholder="e.g. PRM-"></div>
-      <div class="form-group"><label class="form-label">Digits</label><input class="form-control" id="bir_serial_digits" type="number" min="1" max="12" value="${v('serial_digits')||6}"></div>
-      <div class="form-group"><label class="form-label">Next invoice no.</label><input class="form-control" id="bir_next_serial" type="number" min="1" value="${s.next_serial||1}"></div>
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <div class="form-group"><label class="form-label">Serial range from</label><input class="form-control" id="bir_serial_from" type="number" min="1" value="${v('serial_from')}"></div>
-      <div class="form-group"><label class="form-label">Serial range to</label><input class="form-control" id="bir_serial_to" type="number" min="1" value="${v('serial_to')}"></div>
-    </div>
-    <div class="form-group"><label class="form-label">Footer text (exact wording from the accountant)</label>
-      <textarea class="form-control" id="bir_footer" rows="3">${v('footer')}</textarea></div>
     <button class="btn btn-primary" style="width:100%;justify-content:center;padding:12px" onclick="birSave()">💾 Save BIR settings</button>`;
 }
 async function birSave(){
   const b = document.getElementById('bir_branch')?.value || '';
   if(!b){ toast('Pick a branch'); return; }
   const g = id => (document.getElementById('bir_'+id)?.value||'').trim();
-  const data = { mode:g('mode')||'ar', doc_title:g('doc_title'), registered_name:g('registered_name'), business_style:g('business_style'),
-    address:g('address'), tin:g('tin'), vat:g('vat')||'nonvat', atp_ptu:g('atp_ptu'), serial_prefix:g('serial_prefix'),
-    serial_digits:g('serial_digits'), serial_from:g('serial_from'), serial_to:g('serial_to'), footer:(document.getElementById('bir_footer')?.value||'').trim() };
-  const next = parseInt(g('next_serial'),10);
-  if(!(next>=1)){ toast('Next invoice no. must be 1 or more'); return; }
-  if(data.mode==='invoice' && (!data.tin || !data.registered_name)){ toast('Invoice mode needs the TIN and registered name'); return; }
   const old = _birFor(b) || {};
-  if(old.next_serial && next !== old.next_serial &&
-     !(await _confirm(`Change the next invoice number for ${b} from ${old.next_serial} to ${next}?\n\nInvoice numbers must not repeat or skip without the accountant's OK.`, {icon:'🧾', ok:'Change'}))) return;
+  // v81.4: the form now ends at Tax type; ATP/PTU, numbering and footer keep whatever was saved before
+  const data = { mode:g('mode')||'ar', doc_title:g('doc_title'), registered_name:g('registered_name'), business_style:g('business_style'),
+    address:g('address'), tin:g('tin'), vat:g('vat')||'nonvat', atp_ptu:old.atp_ptu||'', serial_prefix:old.serial_prefix||'',
+    serial_digits:old.serial_digits||'', serial_from:old.serial_from||'', serial_to:old.serial_to||'', footer:old.footer||'' };
+  const next = old.next_serial || 1;
+  if(data.mode==='invoice' && (!data.tin || !data.registered_name)){ toast('Invoice mode needs the TIN and registered name'); return; }
   if(data.mode==='invoice' && old.mode!=='invoice' &&
      !(await _confirm(`Switch ${b} to printing BIR invoices?\n\nOnly do this once the accountant confirms the branch's registration (TIN, ATP/PTU).`, {icon:'🧾', ok:'Switch'}))) return;
   try{

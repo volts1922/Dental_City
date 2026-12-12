@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v81.3'; // v81.3: server refusals (double booking, bill rules) shown to the user
+const CACHE_VER = 'dental-city-clinic-v81.4'; // v81.4: BIR settings form trimmed (branch to tax type)
 const urlsToCache = [
   './',
   './index.html',
