@@ -742,12 +742,12 @@ function _applyRenameLocally(oldU, newU, newToken){
     try{ const ss = JSON.parse(sessionStorage.getItem('dc_sess')||'null'); if(ss){ ss.u = newU; if(newToken) ss.token = newToken; sessionStorage.setItem('dc_sess', JSON.stringify(ss)); } }catch(e){}
   }
 }
-async function _efChangePassword(newPassword, targetUsername){
+async function _efChangePassword(newPassword, targetUsername, password){
   try{
     const r = await fetch(_EF_BASE + '/login', {
       method:'POST',
       headers:{ 'apikey':_SB_API_KEY, 'Authorization':'Bearer '+_SB_API_KEY, 'Content-Type':'application/json' },
-      body: JSON.stringify({ action:'change_password', token:_appToken, newPassword, targetUsername })
+      body: JSON.stringify({ action:'change_password', token:_appToken, newPassword, targetUsername, password })
     });
     return await r.json();
   }catch(e){ return { success:false, error:e.message }; }
@@ -1045,7 +1045,7 @@ async function _sbUpsertOneVerified(table, id, record){
 
 // ── Known columns per table ───────────────────────────────────────────────────
 const _SB_COLS = {
-  patients:     ['id','name','age','gender','contact','email','address','medical_history','allergies','branch','photo','philhealth_has','philhealth_member_id','updated_at'],
+  patients:     ['id','name','age','gender','contact','email','address','medical_history','allergies','branch','photo','philhealth_has','philhealth_member_id','archived_at','updated_at'], // v80.8: archived_at
   appointments: ['id','patient_id','patient_name','date','time','dentist','type','status','branch','notes','queue_status','queue_no','arrived_at','finished_at','updated_at'],
   treatments:   ['id','patient_id','patient_name','date','procedure_name','tooth','dentist','cost','notes','branch','bill_id','updated_at'],
   billing:      ['id','patient_id','patient_name','date','services','amount','paid','payment_method','status','branch','notes','payments','discount_type','discount_pct','discounted_amount','hmo_provider','hmo_card','philhealth_eligible','philhealth_covers','philhealth_patient','updated_at'],
@@ -2100,6 +2100,21 @@ async function _pushAccountsToCloud(accounts){
     // their own branch — pushing anything else is refused by the server (whole batch).
     const _mine = canSeeAllBranches() ? accounts :
       Object.fromEntries(Object.entries(accounts).filter(([,a])=>['Staff','BranchAdmin'].includes(a.role) && (!a.branch || a.branch===getBranchName())));
+    // v80.8 (audit): compare with what the cloud held at this device's last pull and send
+    // ONLY accounts this device changed or created — a stale copy can no longer undo a role,
+    // branch or password-flag change made on another PC. lastlogin/createdat are never re-sent
+    // for existing accounts.
+    let snap = window._acctCloudSnap;
+    if(!snap){
+      snap = {};
+      try{ const cr = await _sbFetch('accounts?select=id,name,role,branch,forcepasswordchange'); (cr||[]).forEach(r=>{ snap[r.id]=r; }); }catch(e){ return; }
+      window._acctCloudSnap = snap;
+      // no earlier pull on this device → only brand-new accounts are safe to send
+      Object.keys(_mine).forEach(u=>{ if(snap[u]) delete _mine[u]; });
+    }
+    const _same = (u, acc)=>{ const c = snap[u]; return c && (c.name||'')===(acc.name||'') && (c.role||'')===(acc.role||'') &&
+      (c.branch||'')===(acc.branch||'') && !!c.forcepasswordchange===!!acc.forcePasswordChange; };
+    Object.keys(_mine).forEach(u=>{ if(_same(u, _mine[u])) delete _mine[u]; });
     const rows = Object.entries(_mine).map(([u, acc])=>({
       id:                  u,
       name:                acc.name||'',
@@ -2110,9 +2125,11 @@ async function _pushAccountsToCloud(accounts){
       forcepasswordchange: acc.forcePasswordChange||false
       // ⚠️ NO password hashes — never stored in database
     }));
+    rows.forEach(r=>{ if(snap[r.id]){ delete r.lastlogin; delete r.createdat; } });
     for(let i=0; i<rows.length; i+=50){
       await _sbFetch('accounts?on_conflict=id','POST', rows.slice(i,i+50));
     }
+    rows.forEach(r=>{ snap[r.id] = Object.assign({}, snap[r.id]||{}, r); });
   }catch(e){ }
 }
 
@@ -2123,6 +2140,7 @@ async function _pullAccountsFromCloud(){
   try{
     const rows = await _sbFetch('accounts?select=*');
     if(!Array.isArray(rows) || !rows.length) return;
+    window._acctCloudSnap = {}; rows.forEach(r=>{ window._acctCloudSnap[r.id] = Object.assign({}, r); }); // v80.8
     const local = JSON.parse(localStorage.getItem(_ACCOUNTS_KEY)||'{}');
     const merged = Object.assign({}, local);
     rows.forEach(row=>{
@@ -2184,14 +2202,14 @@ async function _checkPassword(username, password){
   return false;
 }
 
-async function _savePassword(username, newPassword){
+async function _savePassword(username, newPassword, currentPassword){
   // Password changes go through the login Edge Function now — the browser
   // never writes directly to the passwords table.
   const targetUsername = (username && username !== _loggedInUser) ? username : undefined;
-  const result = await _efChangePassword(newPassword, targetUsername);
+  const result = await _efChangePassword(newPassword, targetUsername, targetUsername ? undefined : currentPassword);
   if(!result || !result.success){
     toast('❌ ' + (result && result.error ? result.error : 'Could not update password'));
-    return;
+    return false;
   }
   // Clear force-change flag locally too, for immediate UI feedback
   const accounts = getAllAccounts();
@@ -2199,6 +2217,7 @@ async function _savePassword(username, newPassword){
     accounts[username].forcePasswordChange = false;
     _saveAccounts(accounts);
   }
+  return true;
 }
 
 function _passwordStrength(pw){
@@ -2424,6 +2443,10 @@ function _showForcePasswordChange(username){
       ⚠️ Please set your own password. Tap <b>Later</b> to skip for now — you'll be asked again next login.
     </div>
     <div class="form-group">
+      <label class="form-label">Current (temporary) password *</label>
+      <input class="form-control" type="password" id="f_fp_cur" placeholder="The password you just logged in with">
+    </div>
+    <div class="form-group">
       <label class="form-label">New Password * (min. 8 characters)</label>
       <input class="form-control" type="password" id="f_fp_new" placeholder="Enter new password" oninput="showPwStrength('f_fp_new','fp_strength')">
       <div id="fp_strength" style="margin-top:6px;font-size:12px;font-weight:600"></div>
@@ -2439,7 +2462,7 @@ function _showForcePasswordChange(username){
       if(np !== cp){ toast('Passwords do not match!'); return; }
       const str = _passwordStrength(np);
       if(str.score < 1){ toast('Password is too weak. Use a mix of letters and numbers.'); return; }
-      await _savePassword(username, np);
+      if(!(await _savePassword(username, np, document.getElementById('f_fp_cur')?.value||''))) return;
       closeModal();
       toast('✅ Password set! You are now logged in.');
     }, '🔑 Set Password'
@@ -2507,6 +2530,8 @@ function changePassword(){
       <select class="form-control" id="f_cp_user">
         ${editable.map(u=>`<option value="${_esc(u)}">${_esc(accounts[u]?.name||u)} (${_esc(u)})</option>`).join('')}
       </select></div>
+    <div class="form-group"><label class="form-label">Your current password * <span style="font-weight:400;color:var(--muted)">(only needed for your own account)</span></label>
+      <input class="form-control" type="password" id="f_cp_cur" placeholder="Current password"></div>
     <div class="form-group">
       <label class="form-label">New Password * (min. 8 characters)</label>
       <input class="form-control" type="password" id="f_cp_new" placeholder="Enter new password"
@@ -2524,7 +2549,8 @@ function changePassword(){
       if(np !== cp){ toast('Passwords do not match!'); return; }
       const str = _passwordStrength(np);
       if(str.score < 1){ toast('Password is too weak. Use a mix of letters and numbers.'); return; }
-      await _savePassword(u, np);
+      if(u===_loggedInUser && !document.getElementById('f_cp_cur')?.value){ toast('Enter your current password'); return; }
+      if(!(await _savePassword(u, np, document.getElementById('f_cp_cur')?.value||''))) return;
       closeModal();
       toast(`✅ Password changed for ${accounts[u]?.name||u}!`);
     }, '🔑 Change Password'
@@ -3379,7 +3405,7 @@ function resetAccountPassword(username){
       if(!pw || pw.length < 8){ toast('Password must be at least 8 characters'); return; }
       if(pw !== cpw){ toast('Passwords do not match'); return; }
       if(_passwordStrength(pw).score < 1){ toast('Password is too weak'); return; }
-      await _savePassword(username, pw); // save hash
+      if(!(await _savePassword(username, pw))) return; // save hash
       // Set force change flag
       const accs = getAllAccounts();
       if(accs[username]){ accs[username].forcePasswordChange = true; _saveAccounts(accs); }
@@ -4118,6 +4144,7 @@ function showPatients(q=''){
       <div class="btn-row">
         <input class="search-box" id="patientSearch" placeholder="🔍 Search..." oninput="filterPatientsTable(this.value)" value="${q}">
         <button class="btn btn-teal" onclick="exportPatients()">Export CSV</button>
+        <button class="btn btn-secondary" onclick="window._showArchived=!window._showArchived;showPatients(document.getElementById('patientSearch')?.value||'')">${window._showArchived?'👥 Active patients':'📦 Archived'}</button>
         <button class="btn btn-primary" onclick="addPatient()">＋ Add Patient</button>
       </div>
     </div>
@@ -4137,6 +4164,13 @@ function showPatients(q=''){
   }
 }
 
+function restorePatient(id){
+  const pts = load(KEYS.patients); if(!pts[id]) return;
+  pts[id].archived_at = null; pts[id].updated_at = new Date().toISOString();
+  save(KEYS.patients, pts, id);
+  _auditLog('RESTORE', 'patients', id, `Restored archived patient: ${pts[id].name||id}`);
+  toast(`✅ "${pts[id].name||id}" restored`); showPatients();
+}
 function filterPatientsTable(q=''){
   const allPts = load(KEYS.patients);
   const pts  = _filterPatientsByBranch(allPts);
@@ -4144,6 +4178,7 @@ function filterPatientsTable(q=''){
   const ql   = (q||'').toLowerCase();
 
   const rows = Object.entries(pts)
+    .filter(([id,p])=>!!p.archived_at === !!window._showArchived) // v80.8: archived patients are kept, not deleted
     .filter(([id,p])=>!ql || ((p.name||'')+id+(p.contact||'')).toLowerCase().includes(ql) || (ql.replace(/\D/g,'').length>=4 && (p.contact||'').replace(/\D/g,'').includes(ql.replace(/\D/g,'')))) // v75: phone search ignores spaces/dashes
     .map(([id,p])=>{
       const visits = Object.values(apts).filter(a=>a.patient_id===id&&a.status==='Completed').map(a=>a.date);
@@ -4156,7 +4191,7 @@ function filterPatientsTable(q=''){
         <td class="col-opt" style="font-size:11px;color:var(--muted)">${id}</td>
         <td>
           <button class="btn btn-secondary btn-sm" onclick="editPatient('${id}')">✏ Edit</button>
-          <button class="btn btn-danger btn-sm" onclick="deletePatient('${id}')">🗑 Delete</button>
+          ${p.archived_at?`<button class="btn btn-success btn-sm" onclick="restorePatient('${id}')">↩ Restore</button>`:`<button class="btn btn-danger btn-sm" onclick="deletePatient('${id}')">🗑 Delete</button>`}
           <button class="btn btn-sm" style="background:#7C3AED;color:#fff" onclick="showPatientQR('${id}')">📷 QR</button>
         </td>
       </tr>`;
@@ -5025,7 +5060,7 @@ async function editPatient(id){
   });
 }
 
-function deletePatient(id){
+async function deletePatient(id){
   const pts  = load(KEYS.patients);
   const name = pts[id]?.name || id;
 
@@ -5051,11 +5086,16 @@ function deletePatient(id){
   if(txCount)  details.push(`${txCount} treatment(s)`);
   if(bilCount) details.push(`${bilCount} billing record(s)`);
   const extra = details.length ? `\n\nThis will also delete:\n• ${details.join('\n• ')}` : '';
-  // v69.3: matches db-proxy v10 — BranchAdmin can't delete patients that have bills
-  if(currentRole==='BranchAdmin' && bilCount){ toast('⛔ This patient has billing records — ask the Owner/Admin to delete.'); return; }
-  // v80.1 (audit): bills are protected in the database — they must be deleted first, on purpose, in Billing
-  if(bilCount){ _alert(`"${name}" still has ${bilCount} bill(s).\n\nTo protect payment records, delete the bills first in Billing, then delete the patient.`, '🧾'); return; }
-
+  // v80.8 (audit): a patient with ANY history is archived, never deleted — dental records must be kept
+  if(aptCount || txCount || bilCount){
+    if(currentRole==='Staff'){ toast('⛔ Ask your Branch Admin to archive this patient.'); return; }
+    if(!(await _confirm(`Archive "${name}"?\n\nThey have ${details.join(', ')}. Records are kept and hidden from the patient list. You can restore them any time from 📦 Archived.`, {icon:'📦', ok:'Archive'}))) return;
+    pts[id].archived_at = new Date().toISOString(); pts[id].updated_at = new Date().toISOString();
+    save(KEYS.patients, pts, id);
+    _auditLog('ARCHIVE', 'patients', id, `Archived patient: ${name}`);
+    toast(`📦 "${name}" archived`); showPatients(); return;
+  }
+  
   confirmDelete(`Delete patient "${name}"?${extra}`, async ()=>{
     // Collect related IDs before deleting
     const aptIds = Object.keys(apts).filter(k=>apts[k].patient_id===id);
@@ -6354,7 +6394,7 @@ function printReceipt(id){
   const cl=getClinic();
   const payments = b.payments||[];
   const payRows = payments.length
-    ? payments.map((p,i)=>`<div class="row"><span>#${i+1} ${p.date} (${p.method||'Cash'})</span><span>${fmt(parseFloat(p.amount||0))}</span></div>`).join('')
+    ? payments.map((p,i)=>`<div class="row"><span>#${i+1} ${_esc(p.date)} (${_esc(p.method||'Cash')})</span><span>${fmt(parseFloat(p.amount||0))}</span></div>`).join('')
     : '';
   _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Receipt-${id}</title><style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Courier New',monospace;font-size:12px;width:80mm;padding:8px;}.center{text-align:center;}.bold{font-weight:bold;}.large{font-size:15px;}.divider{border-top:1px dashed #000;margin:6px 0;}.row{display:flex;justify-content:space-between;margin:3px 0;}.total-row{display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin:4px 0;}.footer{text-align:center;margin-top:10px;font-size:11px;}.toolbar{position:sticky;bottom:0;background:#fff;border-top:2px solid #E2EBF4;padding:14px;text-align:center;box-shadow:0 -4px 12px rgba(0,0,0,0.08);margin-top:16px;}@media print{body{width:80mm;}.toolbar{display:none!important;}@page{size:80mm auto;margin:0;}}</style></head><body>
   <div class="center" style="margin-bottom:6px"><img src="${_DC_LOGO_RECEIPT}" style="width:120px;height:auto" crossorigin="anonymous"></div>
@@ -6364,7 +6404,7 @@ function printReceipt(id){
   <div class="center">Official Receipt</div>
   <div class="divider"></div>
   <div class="row"><span>Receipt No:</span><span>${id}</span></div>
-  <div class="row"><span>Date:</span><span>${b.date}</span></div>
+  <div class="row"><span>Date:</span><span>${_esc(b.date)}</span></div>
   <div class="row"><span>Patient:</span><span>${_esc(pname)}</span></div>
   <div class="divider"></div>
   <div class="bold" style="margin:4px 0">Services:</div>
@@ -6372,7 +6412,7 @@ function printReceipt(id){
   <div class="divider"></div>
   <div class="row"><span>Total Amount:</span><span>${fmt(amt)}</span></div>
   <div class="row"><span>Amount Paid:</span><span>${fmt(paid)}</span></div>
-  <div class="row"><span>Payment:</span><span>${b.payment_method||'Cash'}</span></div>
+  <div class="row"><span>Payment:</span><span>${_esc(b.payment_method||'Cash')}</span></div>
   <div class="divider"></div>
   ${payments.length > 1 ? `
   <div class="bold" style="margin:4px 0">Payment History:</div>
@@ -6462,16 +6502,16 @@ function printInvoice(id){
     <div class="info-grid section">
       <div>
         <div class="section-title">Bill To</div>
-        <div class="value">${pname_inv}</div>
+        <div class="value">${_esc(pname_inv)}</div>
         <div style="margin-top:4px;color:#6B84A0">${_esc(p.contact||'')}</div>
         <div style="color:#6B84A0">${_esc(p.address||'')}</div>
       </div>
       <div>
         <div class="section-title">Payment Details</div>
         <div class="label">Payment Method</div>
-        <div class="value">${b.payment_method||'Cash'}</div>
+        <div class="value">${_esc(b.payment_method||'Cash')}</div>
         <div class="label" style="margin-top:8px">Invoice Date</div>
-        <div class="value">${b.date}</div>
+        <div class="value">${_esc(b.date)}</div>
       </div>
     </div>
 

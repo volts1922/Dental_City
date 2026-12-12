@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.7'; // v80.7: PhilHealth hidden (SHOW_PHILHEALTH switch)
+const CACHE_VER = 'dental-city-clinic-v80.8'; // v80.8: audit fixes (invoice escape, account sync)
 const urlsToCache = [
   './',
   './index.html',
