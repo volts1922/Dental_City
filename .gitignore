@@ -1,0 +1,8 @@
+# Only the app itself belongs in this repo (GitHub Pages serves everything here publicly)
+backups/
+*_backup*
+*.ts
+*.sql
+*.md
+*.pptx
+*.zip

@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v81.4'; // v81.4: BIR settings form trimmed (branch to tax type)
+const CACHE_VER = 'dental-city-clinic-v81.5'; // v81.5: card-link renewal, branches list, dead code removed
 const urlsToCache = [
   './',
   './index.html',

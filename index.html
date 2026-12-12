@@ -735,7 +735,6 @@ function _applyRenameLocally(oldU, newU, newToken){
   if(accs[oldU]){ accs[newU] = { ...accs[oldU] }; delete accs[oldU]; }
   const copy = Object.assign({}, accs); delete copy.owner;
   localStorage.setItem(_ACCOUNTS_KEY, JSON.stringify(copy));        // local only — the server already has it
-  try{ const h = JSON.parse(localStorage.getItem(_PW_STORE_KEY)||'{}'); if(h[oldU]){ h[newU]=h[oldU]; delete h[oldU]; localStorage.setItem(_PW_STORE_KEY, JSON.stringify(h)); } }catch(e){}
   if(oldU === _loggedInUser){
     _loggedInUser = newU;
     if(newToken) _appToken = newToken;
@@ -1280,6 +1279,7 @@ async function syncFromCloud(){
     }
     try{ await _pullCharts(); }catch(e){}   // v80.9
     try{ await _pullBir(); }catch(e){}      // v81.1
+    try{ await _pullBranches(); }catch(e){} // v81.5
     await _pullAccountsFromCloud();
     // Count total records synced
     const totalRecords = ['patients','appointments','treatments','billing','inventory']
@@ -2038,8 +2038,7 @@ function toast(msg, dur=2500){
     t.classList.add('ok'); void t.offsetWidth;
   } else { t.textContent = m; }
   t.classList.add('show');
-  clearTimeout(t._tm); t._tm = setTimeout(()=>t.classList.remove('show'), dur); return;
-  setTimeout(()=>t.classList.remove('show'), dur);
+  clearTimeout(t._tm); t._tm = setTimeout(()=>t.classList.remove('show'), dur);
 }
 
 // ── Branded alert — replaces native alert() ──────────────────────────────────
@@ -2228,33 +2227,6 @@ async function _pullAccountsFromCloud(){
 }
 
 // ── Password management ───────────────────────────────────────────────────────
-async function _initPasswords(){
-  // DISABLED (security): previously seeded a default 'owner123' hash and, on a
-  // fresh browser, could overwrite the real owner password on the server. Owner
-  // credentials are now managed entirely server-side by the login Edge Function.
-  return;
-}
-
-async function _checkPassword(username, password){
-  const hash = await _sha256(password);
-  // Check local first
-  let stored = {};
-  try{ stored = JSON.parse(localStorage.getItem(_PW_STORE_KEY)||'{}'); }catch(e){}
-  if(stored[username]) return hash === stored[username];
-  // Not local — try pulling from Supabase
-  try{
-    const rows = await _sbFetch('passwords?id=eq.'+encodeURIComponent(username)+'&select=hash');
-    if(Array.isArray(rows) && rows.length){
-      const remoteHash = rows[0].hash;
-      // Cache locally for next time
-      stored[username] = remoteHash;
-      localStorage.setItem(_PW_STORE_KEY, JSON.stringify(stored));
-      return hash === remoteHash;
-    }
-  }catch(e){ }
-  return false;
-}
-
 async function _savePassword(username, newPassword, currentPassword){
   // Password changes go through the login Edge Function now — the browser
   // never writes directly to the passwords table.
@@ -2350,7 +2322,6 @@ function getLoginLog(){
 }
 
 // Seed owner password on load
-_initPasswords();
 
 let currentUser = null;
 let currentRole = null;
@@ -3430,11 +3401,6 @@ async function deleteAccount(username){
   _sbDelete('accounts', username).catch(()=>{});
   // (password row is intentionally NOT reachable through the proxy; login v7 refuses
   //  accounts whose accounts row is gone, so the orphan hash is harmless)
-  // Remove password hash
-  let hashes = {};
-  try{ hashes = JSON.parse(localStorage.getItem(_PW_STORE_KEY)||'{}'); }catch(e){}
-  delete hashes[username];
-  localStorage.setItem(_PW_STORE_KEY, JSON.stringify(hashes));
   toast(`🗑 Account "${username}" deleted`);
   renderAccountsTable();
 }
@@ -6528,6 +6494,10 @@ async function printReceipt(id){
 const _BIR_KEY = 'dc_bir_cache';
 function _birAll(){ try{ return JSON.parse(localStorage.getItem(_BIR_KEY)||'{}'); }catch(e){ return {}; } }
 function _birFor(branch){ return _birAll()[branch||''] || null; }
+async function _pullBranches(){   // v81.5: master branch list (branches table)
+  const rows = await _sbFetchAll('branches?select=*');
+  if(Array.isArray(rows)) localStorage.setItem('dc_branches_master', JSON.stringify(rows.filter(r=>r.active!==false).map(r=>r.name)));
+}
 async function _pullBir(){
   const rows = await _sbFetchAll('bir_settings?select=*');
   if(!Array.isArray(rows)) return;
@@ -6564,6 +6534,7 @@ async function _birDocInfo(b, id){
 }
 function _birBranchList(){
   const set = new Set(Object.keys(_birAll()));
+  try{ JSON.parse(localStorage.getItem('dc_branches_master')||'[]').forEach(b=>set.add(b)); }catch(e){}
   Object.values(load(KEYS.patients)||{}).forEach(p=>{ if(p && p.branch) set.add(p.branch); });
   Object.values(getAllAccounts()||{}).forEach(a=>{ if(a && a.branch) set.add(a.branch); });
   if(getBranchName()) set.add(getBranchName());
@@ -9598,6 +9569,7 @@ function showPatientQR(id){
       <div style="display:flex;gap:8px">
         <button class="btn btn-primary btn-sm" onclick="printQR('${id}','${p.name.replace(/'/g,"\\'")}')">🖨 Print</button>
         <button class="btn btn-teal btn-sm" onclick="dlQR('${id}','${p.name.replace(/'/g,"\\'")}')">⬇ Download</button>
+        ${currentRole!=='Staff'?`<button class="btn btn-secondary btn-sm" title="Old phone-card QR stops working" onclick="rotateCardLink('${id}')">🔄 New card link</button>`:''}
       </div>
     </div>`,null,null
   );
@@ -9733,6 +9705,16 @@ ${allergyBlock}
   return html;
 }
 
+// v81.5: renew a patient's phone-card link — the old printed / shared QR stops working
+async function rotateCardLink(pid){
+  if(!(await _confirm('Make a new phone-card link for this patient?\n\nThe old QR code (printed or shared) will stop working. Print or send the new one after.', {icon:'🔄', ok:'Renew link'}))) return;
+  try{
+    const r = await _proxyAction('rotate_card_token', {patient_id: pid});
+    const pts = load(KEYS.patients); if(pts[pid]){ pts[pid].card_token = r.card_token; DB.set(KEYS.patients, pts); }
+    toast('✅ New card link ready — the old QR no longer works');
+    try{ switchQR('phone', pid); }catch(e){}
+  }catch(e){ toast('❌ '+e.message); }
+}
 // v73: random per-patient token for the public phone card (patients.card_token, set by the database)
 async function _cardToken(pid){
   const pts = load(KEYS.patients);
