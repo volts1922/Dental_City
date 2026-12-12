@@ -2985,8 +2985,9 @@ function updateSettingsPreview(){
     address  ? `<span style="color:var(--muted)">${address}</span>` : '',
     phone    ? `<span style="color:var(--muted)">📞 ${phone}</span>` : '',
     `<span style="color:var(--muted)">──────────────────</span>`,
-    `Official Receipt`,
-    `Receipt No: B001  Date: ${today()}`,
+    `Acknowledgment Receipt`,
+    `<span style="font-size:10px;color:var(--muted)">Not valid as a BIR invoice</span>`,
+    `AR No: B001  Date: ${today()}`,
     `Patient: Juan dela Cruz`,
     `Services: Teeth Cleaning`,
     `Amount Paid: ₱1,500.00`,
@@ -6444,14 +6445,15 @@ function printReceipt(id){
   const payRows = payments.length
     ? payments.map((p,i)=>`<div class="row"><span>#${i+1} ${_esc(p.date)} (${_esc(p.method||'Cash')})</span><span>${fmt(parseFloat(p.amount||0))}</span></div>`).join('')
     : '';
-  _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Receipt-${id}</title><style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Courier New',monospace;font-size:12px;width:80mm;padding:8px;}.center{text-align:center;}.bold{font-weight:bold;}.large{font-size:15px;}.divider{border-top:1px dashed #000;margin:6px 0;}.row{display:flex;justify-content:space-between;margin:3px 0;}.total-row{display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin:4px 0;}.footer{text-align:center;margin-top:10px;font-size:11px;}.toolbar{position:sticky;bottom:0;background:#fff;border-top:2px solid #E2EBF4;padding:14px;text-align:center;box-shadow:0 -4px 12px rgba(0,0,0,0.08);margin-top:16px;}@media print{body{width:80mm;}.toolbar{display:none!important;}@page{size:80mm auto;margin:0;}}</style></head><body>
+  _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Acknowledgment Receipt-${id}</title><style>*{margin:0;padding:0;box-sizing:border-box;}body{font-family:'Courier New',monospace;font-size:12px;width:80mm;padding:8px;}.center{text-align:center;}.bold{font-weight:bold;}.large{font-size:15px;}.divider{border-top:1px dashed #000;margin:6px 0;}.row{display:flex;justify-content:space-between;margin:3px 0;}.total-row{display:flex;justify-content:space-between;font-weight:bold;font-size:14px;margin:4px 0;}.footer{text-align:center;margin-top:10px;font-size:11px;}.toolbar{position:sticky;bottom:0;background:#fff;border-top:2px solid #E2EBF4;padding:14px;text-align:center;box-shadow:0 -4px 12px rgba(0,0,0,0.08);margin-top:16px;}@media print{body{width:80mm;}.toolbar{display:none!important;}@page{size:80mm auto;margin:0;}}</style></head><body>
   <div class="center" style="margin-bottom:6px"><img src="${_DC_LOGO_RECEIPT}" style="width:120px;height:auto" crossorigin="anonymous"></div>
   ${cl.tagline?`<div class="center" style="font-size:11px">${cl.tagline}</div>`:''}
   ${cl.address?`<div class="center" style="font-size:10px">${cl.address}</div>`:''}
   ${cl.phone?`<div class="center" style="font-size:10px">📞 ${cl.phone}</div>`:''}
-  <div class="center">Official Receipt</div>
+  <div class="center" style="font-weight:bold">ACKNOWLEDGMENT RECEIPT</div>
+  <div class="center" style="font-size:9px">Not valid as a BIR invoice</div>
   <div class="divider"></div>
-  <div class="row"><span>Receipt No:</span><span>${id}</span></div>
+  <div class="row"><span>AR No:</span><span>${id}</span></div>
   <div class="row"><span>Date:</span><span>${_esc(b.date)}</span></div>
   <div class="row"><span>Patient:</span><span>${_esc(pname)}</span></div>
   <div class="divider"></div>
@@ -6495,14 +6497,14 @@ function printInvoice(id){
   const cl=getClinic();
   _openPrint(`<!DOCTYPE html><html><head>
   <meta charset="UTF-8">
-  <title>Invoice - ${id}</title>
+  <title>Acknowledgment Receipt - ${id}</title>
   <style>
     * { margin:0; padding:0; box-sizing:border-box; }
     body { font-family: Arial, sans-serif; font-size: 13px; color: #1A2535; padding: 40px; }
     .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 30px; }
     .clinic-name { font-size: 24px; font-weight: bold; color: #0B3D6E; }
     .clinic-sub { font-size: 12px; color: #6B84A0; margin-top: 4px; }
-    .invoice-title { font-size: 28px; font-weight: bold; color: #0B3D6E; text-align:right; }
+    .invoice-title { font-size: 22px; font-weight: bold; color: #0B3D6E; text-align:right; }
     .invoice-meta { text-align:right; font-size:12px; color:#6B84A0; margin-top:6px; }
     .divider { border-top: 2px solid #0B3D6E; margin: 20px 0; }
     .thin-divider { border-top: 1px solid #E2EBF4; margin: 10px 0; }
@@ -6537,8 +6539,9 @@ function printInvoice(id){
         ${cl.email?`<div class="clinic-sub">✉️ ${cl.email}</div>`:''}
       </div>
       <div>
-        <div class="invoice-title">INVOICE</div>
-        <div class="invoice-meta">Invoice No: ${id}</div>
+        <div class="invoice-title">ACKNOWLEDGMENT RECEIPT</div>
+        <div class="invoice-meta" style="font-weight:bold">Not valid as a BIR invoice</div>
+        <div class="invoice-meta">AR No: ${id}</div>
         <div class="invoice-meta">Date: ${b.date}</div>
         <div class="invoice-meta" style="margin-top:8px">
           <span class="status-badge ${(b.status||'').toLowerCase()}">${b.status||'Unpaid'}</span>
@@ -6558,7 +6561,7 @@ function printInvoice(id){
         <div class="section-title">Payment Details</div>
         <div class="label">Payment Method</div>
         <div class="value">${_esc(b.payment_method||'Cash')}</div>
-        <div class="label" style="margin-top:8px">Invoice Date</div>
+        <div class="label" style="margin-top:8px">Date</div>
         <div class="value">${_esc(b.date)}</div>
       </div>
     </div>
@@ -6587,7 +6590,7 @@ function printInvoice(id){
       Generated: ${new Date().toLocaleString('en-PH')}
     </div>
     <div class="no-print" style="position:sticky;bottom:0;text-align:center;padding:16px;background:#fff;border-top:2px solid #E2EBF4;box-shadow:0 -4px 12px rgba(0,0,0,0.08);margin-top:24px;">
-      <div style="font-size:12px;color:#6B84A0;margin-bottom:10px">👁 Preview — review invoice above then print</div>
+      <div style="font-size:12px;color:#6B84A0;margin-bottom:10px">👁 Preview — review the acknowledgment receipt above then print</div>
       <button onclick="window.print()" style="background:#0B3D6E;color:#fff;border:none;padding:12px 32px;border-radius:8px;font-size:15px;font-weight:bold;cursor:pointer;margin-right:8px">🖨 Print Invoice</button>
       <button onclick="window.close()" style="background:#F1F5F9;color:#374151;border:1.5px solid #E2EBF4;padding:12px 18px;border-radius:8px;font-size:14px;cursor:pointer">✕ Close</button>
     </div>

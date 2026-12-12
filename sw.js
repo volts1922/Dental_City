@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.9'; // v80.9: X-rays in a PC folder, dental charts synced, paged sync
+const CACHE_VER = 'dental-city-clinic-v81.0'; // v81.0: receipts relabeled Acknowledgment Receipt (not a BIR invoice)
 const urlsToCache = [
   './',
   './index.html',
