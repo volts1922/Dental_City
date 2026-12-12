@@ -1012,6 +1012,20 @@ async function _sbFetch(path, method='GET', body=null){
   catch(e){ return true; }
 }
 
+// v80.9 (audit): read a whole table in pages of 1,000 (Supabase caps one answer at its
+// "max rows" setting). Keeps going until a page comes back empty, so a lower cap is safe too.
+async function _sbFetchAll(path){
+  const sep = path.includes('?') ? '&' : '?';
+  let all = [];
+  for(let off=0; off<500000; off+=1000){
+    const page = await _sbFetch(path + sep + 'order=id&limit=1000&offset=' + off);
+    if(!Array.isArray(page)) return off ? all : page;
+    if(!page.length) break;
+    all = all.concat(page);
+  }
+  return all;
+}
+
 // ── Upsert a single record to Supabase (faster than pushing whole table) ──────
 async function _sbUpsertOne(table, id, record){
   const cfg = getSBConfig();
@@ -1051,8 +1065,36 @@ const _SB_COLS = {
   billing:      ['id','patient_id','patient_name','date','services','amount','paid','payment_method','status','branch','notes','payments','discount_type','discount_pct','discounted_amount','hmo_provider','hmo_card','philhealth_eligible','philhealth_covers','philhealth_patient','updated_at'],
   inventory:    ['id','name','category','quantity','unit','reorder','unit_cost','supplier','expiry','branch','updated_at'], // v69.5: inventory is branch-scoped (db-proxy v11)
   accounts:     ['id','name','role','branch','lastlogin','createdat','forcepasswordchange'],
-  philhealth_claims: ['id','billing_id','patient_id','patient_name','member_id','claim_amount','total_amount','patient_share','status','created_date','branch','updated_at']
+  philhealth_claims: ['id','billing_id','patient_id','patient_name','member_id','claim_amount','total_amount','patient_share','status','created_date','branch','updated_at'],
+  dental_charts: ['id','patient_id','chart','branch','updated_at']   // v80.9: one row per patient
 };
+
+// v80.9: dental charts are kept in the cloud (one row per patient, the chart as JSON).
+// Local copy: charts[pid] = { "<tooth>": {...}, _u: "<updated_at ISO>" }
+async function _pushChart(pid){
+  const charts = load(KEYS.charts); const c = charts[pid]; if(!c) return false;
+  const pts = load(KEYS.patients);
+  const now = new Date().toISOString(); c._u = now; DB.set(KEYS.charts, charts);
+  const chart = Object.assign({}, c); delete chart._u;
+  return _sbUpsertOneVerified('dental_charts', pid, { patient_id: pid, chart, branch: (pts[pid]||{}).branch || _saveBranch() || '', updated_at: now });
+}
+async function _pullCharts(){
+  const rows = await _sbFetchAll('dental_charts?select=*');
+  if(!Array.isArray(rows)) return;
+  const charts = load(KEYS.charts); const seen = new Set();
+  rows.forEach(r=>{
+    seen.add(r.patient_id);
+    let c = r.chart; if(typeof c==='string'){ try{ c = JSON.parse(c); }catch(e){ c = {}; } }
+    const loc = charts[r.patient_id];
+    if(!loc || !loc._u || (r.updated_at && r.updated_at > loc._u)) charts[r.patient_id] = Object.assign({}, c||{}, { _u: r.updated_at || '' });
+  });
+  DB.set(KEYS.charts, charts);
+  // one-time move: charts that so far existed only on this PC go up to the cloud
+  const pts = load(KEYS.patients);
+  for(const pid of Object.keys(charts)){
+    if(!seen.has(pid) && pts[pid] && Object.keys(charts[pid]).some(k=>k!=='_u')) await _pushChart(pid).catch(()=>{});
+  }
+}
 
 // v74: columns that were text before migration v74 and are numeric/date now
 const _SB_TYPED_TEXT = {
@@ -1091,7 +1133,7 @@ async function _sbPull(table){
   if(!cfg.url || !cfg.key) return null;
   try{
     const branch = getBranchName();
-    let path = table+'?select=*&limit=10000';
+    let path = table+'?select=*';
 
     // Filter by branch for all relevant tables (non-owner accounts)
     const _branchTables = ['patients','appointments','treatments','billing'];
@@ -1099,7 +1141,7 @@ async function _sbPull(table){
       path += '&branch=eq.'+encodeURIComponent(branch);
     }
 
-    const rows = await _sbFetch(path);
+    const rows = await _sbFetchAll(path);   // v80.9: paged — no 1,000-row ceiling
     if(!Array.isArray(rows)) return null;
 
     // Safety: if branch filter returned 0 results, don't wipe local data
@@ -1229,6 +1271,7 @@ async function syncFromCloud(){
       } else {
       }
     }
+    try{ await _pullCharts(); }catch(e){}   // v80.9
     await _pullAccountsFromCloud();
     // Count total records synced
     const totalRecords = ['patients','appointments','treatments','billing','inventory']
@@ -1256,6 +1299,7 @@ async function smartRefresh(btn, silent=false){
       const data = await _sbPull(t);
       if(data!==null) DB.set('dc_default_'+t, data);
     }
+    try{ await _pullCharts(); }catch(e){}   // v80.9
     if(!silent){ _showSyncBar('✅ Synced & Refreshed!','#16A34A'); setTimeout(_hideSyncBar, 2500); }
     try{ window[currentFn] && window[currentFn](); }catch(e){}
   }catch(e){
@@ -2370,6 +2414,7 @@ async function _enterApp(u, meta, token, fresh){
     try{ toast(fresh ? `👋 Welcome, ${currentUser}!` : `👋 Welcome back, ${currentUser}!`); }catch(e2){}
     try{ setTimeout(requestFS, 800); }catch(e2){}
     try{ _startNotifChecks(); }catch(e2){}
+    try{ _xrUsbReminder(); }catch(e2){}   // v80.9
     try{ _resetIdleTimer(); }catch(e2){}
     try{ navigator.serviceWorker.getRegistration().then(r=>{ if(r&&r.waiting) _showUpdateBanner(); else if(r) r.update().then(()=>{ if(r.waiting) _showUpdateBanner(); }); }); }catch(e2){}
 
@@ -5080,6 +5125,7 @@ async function deletePatient(id){
   const aptCount = Object.values(apts).filter(a=>a.patient_id===id).length;
   const txCount  = Object.values(txs).filter(t=>t.patient_id===id).length;
   const bilCount = Object.values(bil).filter(b=>b.patient_id===id).length;
+  const chartCount = Object.keys((load(KEYS.charts)||{})[id]||{}).filter(k=>k!=='_u').length;   // v80.9
 
   const details = [];
   if(aptCount) details.push(`${aptCount} appointment(s)`);
@@ -5087,7 +5133,8 @@ async function deletePatient(id){
   if(bilCount) details.push(`${bilCount} billing record(s)`);
   const extra = details.length ? `\n\nThis will also delete:\n• ${details.join('\n• ')}` : '';
   // v80.8 (audit): a patient with ANY history is archived, never deleted — dental records must be kept
-  if(aptCount || txCount || bilCount){
+  if(chartCount) details.push(`a dental chart`);
+  if(aptCount || txCount || bilCount || chartCount){
     if(currentRole==='Staff'){ toast('⛔ Ask your Branch Admin to archive this patient.'); return; }
     if(!(await _confirm(`Archive "${name}"?\n\nThey have ${details.join(', ')}. Records are kept and hidden from the patient list. You can restore them any time from 📦 Archived.`, {icon:'📦', ok:'Archive'}))) return;
     pts[id].archived_at = new Date().toISOString(); pts[id].updated_at = new Date().toISOString();
@@ -5845,7 +5892,7 @@ function renderChart(){
 function renderChartHistory(){
   const charts = load(KEYS.charts);
   const chart  = charts[chartPatientId] || {};
-  const entries = Object.entries(chart);
+  const entries = Object.entries(chart).filter(([k])=>k!=='_u');
   if(!entries.length){
     (document.getElementById('chartHistory')||{}).innerHTML = '';
     return;
@@ -5875,6 +5922,7 @@ function editTooth(toothNum){
     if(!charts[chartPatientId]) charts[chartPatientId]={};
     charts[chartPatientId][toothNum] = {condition:fval('condition'),notes:fval('notes'),updated:today()};
     save(KEYS.charts, charts);
+    _pushChart(chartPatientId).then(ok=>{ if(!ok) toast('⚠️ Chart saved on this PC — will upload on next sync'); });   // v80.9
     closeModal(); toast('✅ Tooth updated!');
     renderChart(); renderChartHistory();
   });
@@ -8299,9 +8347,9 @@ async function _fetchAllBranchData(){
     try{
       if(status) status.textContent = 'Pulling all branches from Supabase…';
       const [pts, apts, bil] = await Promise.all([
-        _sbFetch('patients?select=*&limit=10000'),
-        _sbFetch('appointments?select=*&limit=10000'),
-        _sbFetch('billing?select=*&limit=10000'),
+        _sbFetchAll('patients?select=*'),
+        _sbFetchAll('appointments?select=*'),
+        _sbFetchAll('billing?select=*'),
       ]);
       if(Array.isArray(pts))  pts.forEach(r=>{ allPts[r.id]  = r; });
       // v74: typed columns back to the app's text form
@@ -9025,7 +9073,7 @@ function showPatientHistory(pid){
     <!-- X-Ray Tab -->
     <div id="hTab4" style="display:none">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-        <div style="font-size:13px;color:var(--muted)">Upload and view dental X-rays for this patient</div>
+        <div style="font-size:13px;color:var(--muted)">X-rays are saved in a folder on this PC (back it up to USB weekly)</div>
         <label style="background:var(--blue);color:#fff;padding:6px 14px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px">
           🩻 Upload X-Ray
           <input type="file" accept="image/*" multiple onchange="uploadXray(this,'${pid}')" style="display:none">
@@ -9058,129 +9106,155 @@ function histTab(btn, tabId){
 // 🩻 X-RAY / IMAGING MODULE
 // ══════════════════════════════════════════════════════════════════════════════
 
-function loadXrays(pid){
-  const xrays = load(KEYS.xrays);
-  const patXrays = Object.entries(xrays)
-    .filter(([,x])=>x.patient_id===pid)
-    .sort((a,b)=>b[1].date.localeCompare(a[1].date));
+// v80.9: X-rays are saved as normal image files in a folder on this PC that the clinic
+// picks once (e.g. D:\DentalCity\Xrays). One sub-folder per patient: "<patient ID> <name>".
+// Works in Chrome / Edge on a computer. Old X-rays kept inside the browser can be moved there.
+function _idbOpen(){ return new Promise((res,rej)=>{ const r=indexedDB.open('dc_files',1); r.onupgradeneeded=()=>r.result.createObjectStore('h'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function _idbGet(k){ try{ const db=await _idbOpen(); return await new Promise(res=>{ const q=db.transaction('h').objectStore('h').get(k); q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null); }); }catch(e){ return null; } }
+async function _idbSet(k,v){ try{ const db=await _idbOpen(); return await new Promise(res=>{ const t=db.transaction('h','readwrite'); t.objectStore('h').put(v,k); t.oncomplete=()=>res(true); t.onerror=()=>res(false); }); }catch(e){ return false; } }
+const _xrSupported = ()=> typeof window.showDirectoryPicker === 'function';
+// ask=true only from a button click (the browser needs a click to show its prompt)
+async function _xrRoot(ask){
+  if(!_xrSupported()) return null;
+  let h = await _idbGet('xrayRoot');
+  if(h){
+    try{
+      let st = await h.queryPermission({mode:'readwrite'});
+      if(st!=='granted' && ask) st = await h.requestPermission({mode:'readwrite'});
+      if(st==='granted') return h;
+    }catch(e){}
+    if(!ask) return null;
+  }
+  if(!ask) return null;
+  try{ h = await window.showDirectoryPicker({id:'dc-xrays', mode:'readwrite', startIn:'documents'}); }catch(e){ return null; }
+  await _idbSet('xrayRoot', h);
+  try{ localStorage.setItem('dc_xr_root_name', h.name); }catch(e){}
+  return h;
+}
+async function xrChangeFolder(pid){ await _idbSet('xrayRoot', null); const h = await _xrRoot(true); if(h){ toast('✅ X-ray folder: '+h.name); } if(pid) loadXrays(pid); }
+const _xrSafe = s => String(s||'').replace(/[\\/:*?"<>|#%]+/g,' ').replace(/\s+/g,' ').trim().slice(0,60);
+async function _xrPatDir(root, pid, create){
+  for await (const [name, h] of root.entries()){
+    if(h.kind==='directory' && (name===pid || name.startsWith(pid+' '))) return h;
+  }
+  if(!create) return null;
+  const p = (load(KEYS.patients)||{})[pid] || {};
+  return root.getDirectoryHandle(_xrSafe(pid+' '+(p.name||'')), {create:true});
+}
+const _XR_IMG = /\.(jpe?g|png|gif|bmp|webp|tiff?)$/i;
+window._xrCache = {};
+function _xrParse(name){ // "2026-12-12_Upper Jaw_0930.jpg" → {date, label}
+  const m = name.replace(_XR_IMG,'').match(/^(\d{4}-\d{2}-\d{2})_(.*?)(?:_\d{4,6})?$/);
+  return m ? {date:m[1], label:m[2]||'X-Ray'} : {date:'', label:name.replace(_XR_IMG,'')};
+}
+function _xrLegacy(pid){ const x = load(KEYS.xrays)||{}; return Object.entries(x).filter(([,v])=>v && v.image && (!pid || v.patient_id===pid)); }
 
+async function loadXrays(pid){
   const grid = document.getElementById('xrayGrid_'+pid);
   if(!grid) return;
-
-  if(!patXrays.length){
-    grid.innerHTML = `
-      <div style="text-align:center;padding:32px;color:var(--muted);grid-column:1/-1">
-        <div style="font-size:36px;margin-bottom:8px">🩻</div>
-        <p>No X-rays yet. Click Upload X-Ray to add.</p>
-      </div>`;
-    return;
-  }
-
-  grid.innerHTML = patXrays.map(([xid,x])=>`
-    <div style="background:#fff;border-radius:10px;overflow:hidden;box-shadow:var(--shadow);border:1px solid var(--border)">
-      <div style="position:relative;background:#0A2540;cursor:pointer" onclick="viewXray('${xid}')">
-        <img src="${x.image}" style="width:100%;height:140px;object-fit:cover;display:block;opacity:0.9">
-        <div style="position:absolute;top:6px;right:6px;background:rgba(0,0,0,0.6);color:#fff;padding:2px 8px;border-radius:20px;font-size:10px">🔍 View</div>
+  const msg = (icon, html) => `<div style="text-align:center;padding:28px;color:var(--muted);grid-column:1/-1"><div style="font-size:34px;margin-bottom:8px">${icon}</div>${html}</div>`;
+  if(!_xrSupported()){ grid.innerHTML = msg('💻','<p>X-rays are saved in a folder on the clinic computer.<br>Open this app in <b>Chrome or Edge on a PC</b> to view or add them.</p>'); return; }
+  const root = await _xrRoot(true);
+  if(!root){ grid.innerHTML = msg('📁',`<p>Choose the folder where X-rays are kept on this PC<br>(for example <b>D:\\DentalCity\\Xrays</b>). You only do this once.</p><button class="btn btn-primary" style="margin-top:10px" onclick="xrChangeFolder('${pid}')">📁 Choose X-ray folder</button>`); return; }
+  const legacy = _xrLegacy(pid), legacyAll = _xrLegacy().length;
+  const items = [];
+  try{
+    const dir = await _xrPatDir(root, pid, false);
+    if(dir) for await (const [name, h] of dir.entries()){
+      if(h.kind!=='file' || !_XR_IMG.test(name)) continue;
+      const file = await h.getFile();
+      items.push({name, file, dir, ...(_xrParse(name))});
+    }
+  }catch(e){ grid.innerHTML = msg('⚠️','<p>Could not open the X-ray folder: '+_esc(e.message)+'</p>'); return; }
+  items.sort((a,b)=>(b.date+b.name).localeCompare(a.date+a.name));
+  Object.values(window._xrCache).forEach(c=>{ try{ URL.revokeObjectURL(c.url); }catch(e){} });
+  window._xrCache = {};
+  const head = `<div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:11px;color:var(--muted)">
+      <span>📁 Folder: <b>${_esc(root.name)}</b> (this PC)</span>
+      <span><button class="btn btn-secondary btn-sm" style="font-size:10px;padding:3px 8px" onclick="xrChangeFolder('${pid}')">Change folder</button>
+      ${legacyAll?`<button class="btn btn-warning btn-sm" style="font-size:10px;padding:3px 8px" onclick="xrMoveLegacy('${pid}')">⬇ Move ${legacyAll} old X-ray(s) into the folder</button>`:''}</span></div>`;
+  if(!items.length){ grid.innerHTML = head + msg('🩻','<p>No X-rays for this patient yet. Click <b>Upload X-Ray</b> to add.</p>'+(legacy.length?'<p>'+legacy.length+' old X-ray(s) are still inside the browser — use the Move button above.</p>':'')); return; }
+  grid.innerHTML = head + items.map((x,i)=>{
+    const key = pid+'|'+x.name; const url = URL.createObjectURL(x.file);
+    window._xrCache[key] = {url, file:x.file, dir:x.dir, name:x.name, label:x.label, date:x.date, pid};
+    const k = encodeURIComponent(key);
+    return `<div style="background:#fff;border-radius:10px;overflow:hidden;box-shadow:var(--shadow);border:1px solid var(--border)">
+      <div style="position:relative;background:#0A2540;cursor:pointer" onclick="viewXray(decodeURIComponent('${k}'))">
+        <img src="${url}" style="width:100%;height:140px;object-fit:cover;display:block;opacity:0.9">
       </div>
       <div style="padding:8px 10px">
-        <div style="font-size:11px;font-weight:700;color:var(--navy)">${x.label||'X-Ray'}</div>
-        <div style="font-size:10px;color:var(--muted);margin-top:2px">${cleanDate(x.date)} · ${x.type||'General'}</div>
-        ${x.notes ? `<div style="font-size:10px;color:var(--muted);margin-top:2px">${_esc(x.notes)}</div>` : ''}
+        <div style="font-size:11px;font-weight:700;color:var(--navy)">${_esc(x.label)}</div>
+        <div style="font-size:10px;color:var(--muted);margin-top:2px">${_esc(x.date||'—')} · ${Math.round(x.file.size/1024)} KB</div>
         <div style="display:flex;gap:4px;margin-top:6px">
-          <button class="btn btn-sm" style="flex:1;background:var(--sky);color:var(--blue);font-size:10px;padding:4px" onclick="viewXray('${xid}')">🔍</button>
-          <button class="btn btn-sm" style="flex:1;background:var(--teal);color:#fff;font-size:10px;padding:4px" onclick="printXray('${xid}')">🖨</button>
-          <button class="btn btn-danger btn-sm" style="flex:1;font-size:10px;padding:4px" onclick="deleteXray('${xid}','${pid}')">🗑</button>
+          <button class="btn btn-sm" style="flex:1;background:var(--sky);color:var(--blue);font-size:10px;padding:4px" onclick="viewXray(decodeURIComponent('${k}'))">🔍</button>
+          <button class="btn btn-sm" style="flex:1;background:var(--teal);color:#fff;font-size:10px;padding:4px" onclick="printXray(decodeURIComponent('${k}'))">🖨</button>
+          <button class="btn btn-danger btn-sm" style="flex:1;font-size:10px;padding:4px" onclick="deleteXray(decodeURIComponent('${k}'),'${pid}')">🗑</button>
         </div>
-      </div>
-    </div>`).join('');
+      </div></div>`;
+  }).join('');
 }
 
-function uploadXray(input, pid){
-  const files = Array.from(input.files);
+async function uploadXray(input, pid){
+  const files = Array.from(input.files||[]); input.value = '';
   if(!files.length) return;
-  const pts = load(KEYS.patients);
-  const p   = pts[pid]||{};
-  let uploaded = 0;
-
-  files.forEach(file=>{
-    if(!file.type.startsWith('image/')){ toast('⚠️ Only image files allowed'); return; }
-    const reader = new FileReader();
-    reader.onload = e=>{
-      const img = new Image();
-      img.onload = ()=>{
-        // Compress X-ray — larger than photo but still manageable
-        const MAX = 800;
-        let w = img.width, h = img.height;
-        if(w > MAX){ h = Math.round(h*MAX/w); w = MAX; }
-        else if(h > MAX){ w = Math.round(w*MAX/h); h = MAX; }
-        const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        const compressed = canvas.toDataURL('image/jpeg', 0.75);
-
-        // Ask for label
-        const label = prompt(`Label for X-Ray ${uploaded+1} of ${files.length}:\n(e.g. Upper Jaw, Lower Jaw, Full Mouth, Periapical)`, 'Dental X-Ray');
-        if(label === null) return; // cancelled
-
-        const xrays = load(KEYS.xrays);
-        const xid   = nextId(xrays, 'X');
-        xrays[xid]  = {
-          patient_id:   pid,
-          patient_name: p.name||'',
-          date:         today(),
-          label:        label||'Dental X-Ray',
-          type:         'X-Ray',
-          notes:        '',
-          image:        compressed,
-          branch:       _saveBranch() || p.branch,
-          size:         Math.round(compressed.length*0.75/1024)+'KB'
-        };
-        DB.set(KEYS.xrays, xrays); // save locally only — images too large for Supabase free
-        uploaded++;
-        toast(`✅ X-Ray uploaded! (${Math.round(compressed.length*0.75/1024)}KB)`);
-        loadXrays(pid); // refresh grid
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  });
-  input.value = '';
+  if(!_xrSupported()){ toast('💻 Use Chrome or Edge on the clinic PC to save X-rays'); return; }
+  const root = await _xrRoot(true); if(!root){ toast('📁 Choose the X-ray folder first'); return; }
+  let dir; try{ dir = await _xrPatDir(root, pid, true); }catch(e){ toast('❌ '+e.message); return; }
+  let n = 0;
+  for(const [i,file] of files.entries()){
+    if(!file.type.startsWith('image/') && !_XR_IMG.test(file.name)){ toast('⚠️ Only image files allowed'); continue; }
+    const label = prompt(`Label for X-Ray ${i+1} of ${files.length}:\n(e.g. Upper Jaw, Lower Jaw, Panoramic, Periapical #16)`, 'Dental X-Ray');
+    if(label === null) continue;
+    const ext = (file.name.match(_XR_IMG)||['.jpg'])[0].toLowerCase();
+    const t = new Date(); const hhmmss = String(t.getHours()).padStart(2,'0')+String(t.getMinutes()).padStart(2,'0')+String(t.getSeconds()).padStart(2,'0');
+    const name = `${today()}_${_xrSafe(label)||'X-Ray'}_${hhmmss}${i?'-'+i:''}${ext}`;
+    try{
+      const fh = await dir.getFileHandle(name, {create:true});
+      const w = await fh.createWritable(); await w.write(file); await w.close();   // original quality, not compressed
+      n++;
+    }catch(e){ toast('❌ Could not save '+file.name+': '+e.message); }
+  }
+  if(n){ toast(`✅ ${n} X-ray(s) saved to the folder`); _auditLog('CREATE','xrays',pid,`Saved ${n} X-ray file(s) to the PC folder`); }
+  loadXrays(pid);
 }
 
-function viewXray(xid){
-  const xrays = load(KEYS.xrays);
-  const x     = xrays[xid];
-  if(!x){ toast('❌ X-Ray not found'); return; }
-  openModal(`🩻 ${x.label||'X-Ray'} — ${cleanDate(x.date)}`,`
+async function xrMoveLegacy(pid){
+  const root = await _xrRoot(true); if(!root){ toast('📁 Choose the X-ray folder first'); return; }
+  const all = _xrLegacy(); if(!all.length) return;
+  if(!(await _confirm(`Move ${all.length} old X-ray(s) from this browser into the folder "${root.name}"?\n\nThey are removed from the browser only after each file is saved.`, {icon:'⬇', ok:'Move'}))) return;
+  const xr = load(KEYS.xrays); let moved = 0;
+  for(const [xid, x] of all){
+    try{
+      const dir = await _xrPatDir(root, x.patient_id, true);
+      const blob = await (await fetch(x.image)).blob();
+      const name = `${cleanDate(x.date)||today()}_${_xrSafe(x.label)||'X-Ray'}_${xid.replace(/[^A-Za-z0-9]/g,'').slice(-6)}.jpg`;
+      const fh = await dir.getFileHandle(name, {create:true});
+      const w = await fh.createWritable(); await w.write(blob); await w.close();
+      delete xr[xid]; moved++;
+    }catch(e){}
+  }
+  DB.set(KEYS.xrays, xr);
+  toast(`✅ Moved ${moved} of ${all.length} X-ray(s) into the folder`);
+  if(pid) loadXrays(pid);
+}
+
+function viewXray(key){
+  const x = window._xrCache[key]; if(!x){ toast('❌ X-Ray not found'); return; }
+  openModal(`🩻 ${x.label} — ${x.date||''}`,`
     <div style="text-align:center">
-      <img src="${x.image}" style="max-width:100%;max-height:500px;border-radius:10px;background:#000;display:block;margin:0 auto">
-      <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
-        <div style="background:var(--bg);padding:8px 14px;border-radius:8px;font-size:12px">
-          📅 <b>${cleanDate(x.date)}</b>
-        </div>
-        <div style="background:var(--bg);padding:8px 14px;border-radius:8px;font-size:12px">
-          🏥 <b>${x.branch||'—'}</b>
-        </div>
-        <div style="background:var(--bg);padding:8px 14px;border-radius:8px;font-size:12px">
-          📦 <b>${x.size||'—'}</b>
-        </div>
-      </div>
-      ${x.notes?`<div style="margin-top:10px;font-size:12px;color:var(--muted)">${_esc(x.notes)}</div>`:''}
+      <img src="${x.url}" style="max-width:100%;max-height:520px;border-radius:10px;background:#000;display:block;margin:0 auto">
+      <div style="margin-top:10px;font-size:11px;color:var(--muted)">📁 ${_esc(x.name)} · ${Math.round(x.file.size/1024)} KB</div>
       <div style="display:flex;gap:8px;justify-content:center;margin-top:14px">
-        <button class="btn btn-primary" onclick="printXray('${xid}')">🖨 Print</button>
-        <button class="btn btn-teal" onclick="downloadXray('${xid}')">⬇ Download</button>
+        <button class="btn btn-primary" onclick="printXray(decodeURIComponent('${encodeURIComponent(key)}'))">🖨 Print</button>
       </div>
-    </div>`,
-    null, '✕ Close'
-  );
+    </div>`, null, '✕ Close');
   setTimeout(()=>{ const s=document.getElementById('modalSave'); if(s) s.style.display='none'; },50);
 }
 
-function printXray(xid){
-  const xrays = load(KEYS.xrays);
-  const x     = xrays[xid];
-  if(!x){ toast('❌ Not found'); return; }
-  const cl = getClinic();
+async function printXray(key){
+  const x = window._xrCache[key]; if(!x){ toast('❌ Not found'); return; }
+  const dataUrl = await new Promise(res=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=()=>res(''); r.readAsDataURL(x.file); });
+  const cl = getClinic(); const p = (load(KEYS.patients)||{})[x.pid] || {};
   _openPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>X-Ray — ${_esc(x.label)}</title>
   <style>body{font-family:Arial,sans-serif;text-align:center;padding:24px;background:#fff}
   h2{color:#0B3D6E;margin-bottom:4px}p{color:#666;font-size:12px;margin:2px}
@@ -9188,34 +9262,35 @@ function printXray(xid){
   .footer{font-size:10px;color:#999;margin-top:16px;border-top:1px solid #eee;padding-top:8px}
   @media print{@page{size:A4;margin:10mm}button{display:none}}</style></head><body>
   <div style="font-size:28px">🦷</div>
-  <h2>${cl.name}</h2>
-  <p>${_esc(x.patient_name||'—')} · ${_esc(cleanDate(x.date))}</p>
-  <p style="font-weight:700;font-size:14px;color:#0B3D6E">${_esc(x.label||'Dental X-Ray')}</p>
-  <img src="${x.image}" crossorigin="anonymous">
-  <div class="footer">${cl.name} · Printed: ${new Date().toLocaleString('en-PH')}</div>
+  <h2>${_esc(cl.name)}</h2>
+  <p>${_esc(p.name||x.pid)} · ${_esc(x.date||'')}</p>
+  <p style="font-weight:700;font-size:14px;color:#0B3D6E">${_esc(x.label)}</p>
+  <img src="${dataUrl}">
+  <div class="footer">${_esc(cl.name)} · Printed: ${new Date().toLocaleString('en-PH')}</div>
   <button onclick="window.print()" style="background:#0B3D6E;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-size:14px;cursor:pointer;margin-top:16px">🖨 Print</button>
   </body></html>`);
 }
 
-function downloadXray(xid){
-  const xrays = load(KEYS.xrays);
-  const x     = xrays[xid];
-  if(!x){ toast('❌ Not found'); return; }
-  const a = document.createElement('a');
-  a.href = x.image;
-  a.download = `xray_${x.patient_name||'patient'}_${x.label||'xray'}_${x.date}.jpg`.replace(/\s+/g,'_');
-  a.click();
-  toast('⬇ X-Ray downloaded!');
-}
-
-function deleteXray(xid, pid){
-  confirmDelete('Delete this X-Ray? This cannot be undone.', ()=>{
-    const xrays = load(KEYS.xrays);
-    delete xrays[xid];
-    DB.set(KEYS.xrays, xrays);
-    toast('🗑 X-Ray deleted');
+function deleteXray(key, pid){
+  const x = window._xrCache[key]; if(!x) return;
+  if(currentRole==='Staff'){ toast('⛔ Ask your Branch Admin to delete X-rays'); return; }
+  confirmDelete(`Delete X-ray "${x.name}" from the folder?\n\nThe file is removed from this PC (not from any USB copy).`, async ()=>{
+    try{ await x.dir.removeEntry(x.name); toast('🗑 X-Ray deleted'); _auditLog('DELETE','xrays',pid,'Deleted X-ray file '+x.name); }
+    catch(e){ toast('❌ Could not delete: '+e.message); }
     loadXrays(pid);
   });
+}
+
+// Weekly reminder to copy the X-ray folder to USB
+function _xrUsbReminder(){
+  if(!_xrSupported() || !localStorage.getItem('dc_xr_root_name')) return;
+  const last = +localStorage.getItem('dc_xr_usb_last') || 0, nag = +localStorage.getItem('dc_xr_usb_nag') || 0, now = Date.now();
+  if(now - last < 7*864e5 || now - nag < 864e5) return;
+  localStorage.setItem('dc_xr_usb_nag', String(now));
+  _addNotif('warning', '💾 Back up X-rays to USB',
+    `It has been ${last ? Math.floor((now-last)/864e5)+' days' : 'a while'} since the last USB copy. Copy the "${localStorage.getItem('dc_xr_root_name')}" folder to the USB drive, then tap here to mark it done.`,
+    "localStorage.setItem('dc_xr_usb_last',String(Date.now()));toast('✅ USB backup marked as done')");
+  toast('💾 Reminder: copy the X-ray folder to USB this week');
 }
 
 function printPatientHistory(pid){

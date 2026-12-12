@@ -1,4 +1,4 @@
-const CACHE_VER = 'dental-city-clinic-v80.8'; // v80.8: audit fixes (invoice escape, account sync)
+const CACHE_VER = 'dental-city-clinic-v80.9'; // v80.9: X-rays in a PC folder, dental charts synced, paged sync
 const urlsToCache = [
   './',
   './index.html',
